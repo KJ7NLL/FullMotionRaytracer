@@ -201,6 +201,21 @@ def keyboard(key, x, y):
     glutPostRedisplay()
 
 
+def special_keyboard(key, x, y):
+    global camera_theta, camera_phi
+    if key == GLUT_KEY_LEFT:
+        camera_theta -= 0.1
+    elif key == GLUT_KEY_RIGHT:
+        camera_theta += 0.1
+    elif key == GLUT_KEY_UP:
+        camera_phi -= 0.1
+        camera_phi = max(0.01, camera_phi)
+    elif key == GLUT_KEY_DOWN:
+        camera_phi += 0.1
+        camera_phi = min(np.pi - 0.01, camera_phi)
+    glutPostRedisplay()
+
+
 def display():
     global camera_theta, camera_phi, camera_radius
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
@@ -368,9 +383,11 @@ if __name__ == "__main__":
     glutMouseFunc(mouse)
     glutMotionFunc(motion)
     glutKeyboardFunc(keyboard)
+    glutSpecialFunc(special_keyboard)
     print("PTZ Controls:")
     print("- Drag left mouse: Pan / Tilt")
     print("- Mouse wheel: Zoom in / out")
     print("- Keyboard 'z': Zoom in, 'x': Zoom out")
+    print("- Arrow keys: Look around")
     print("- 'q' or ESC: Quit")
     glutMainLoop()
