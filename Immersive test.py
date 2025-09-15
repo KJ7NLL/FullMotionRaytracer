@@ -11,9 +11,9 @@ from OpenGL.GLUT import *
 
 # User-configurable image paths for each projector (edit these to use separate images)
 image_paths = [
-    r'/home/zeke/Documents/Immersive/Raytracer/Python-Raytracer-master/images/image.png', # Projector 1
-    r'/home/zeke/Documents/Immersive/Raytracer/Python-Raytracer-master/images/image.png', # Projector 2
-    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png'  # Projector 3
+    r'/home/zeke/Documents/Immersive/Raytracer/Sonoma raytracer/images/REDL.png', # Projector 1
+    r'/home/zeke/Documents/Immersive/Raytracer/Sonoma raytracer/images/BLUEL.png', # Projector 2
+    r'/home/zeke/Documents/Immersive/Raytracer/Sonoma raytracer/images/GREENL.png'  # Projector 3
 ]
 
 # Vector utility functions
