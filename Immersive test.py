@@ -11,9 +11,9 @@ from OpenGL.GLUT import *
 
 # User-configurable image paths for each projector (edit these to use separate images)
 image_paths = [
-    r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png',
-    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png',
-    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png'
+    r'/home/zeke/Documents/Immersive/Raytracer/Python-Raytracer-master/images/image.png', # Projector 1
+    r'/home/zeke/Documents/Immersive/Raytracer/Python-Raytracer-master/images/image.png', # Projector 2
+    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png'  # Projector 3
 ]
 
 # Vector utility functions
@@ -64,6 +64,7 @@ def get_ortho_basis(central_dir):
         tmp = np.array([0, 1, 0])
     u = normalize(np.cross(central_dir, tmp))
     v = normalize(np.cross(central_dir, u))
+    
     return u, v
 
 def load_projector_images(image_paths):
@@ -322,8 +323,8 @@ dome_center = np.array([0.0, 0.0, 0.0])
 dome_radius = 10.0
 
 mirror_radius = 1.0
-projector_distance = 2.0
-mirror_distance = 0.0
+projector_distance = 5.0
+mirror_distance = 3.0
 
 # Positions for 3 projectors and mirrors at 120 degrees
 projector_positions = []
