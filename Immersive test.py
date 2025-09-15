@@ -13,7 +13,7 @@ from OpenGL.GLUT import *
 image_paths = [
     r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png',
     r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png',
-    r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png'
+    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png'
 ]
 
 # Vector utility functions
@@ -271,6 +271,18 @@ def display():
     for proj_pos in projector_positions:
         glVertex3fv(proj_pos)
     glEnd()
+
+    # Draw projector labels
+    glColor3f(1.0, 1.0, 1.0)
+    font = GLUT_BITMAP_HELVETICA_12
+    glDisable(GL_DEPTH_TEST)
+    for i, proj_pos in enumerate(projector_positions):
+        label_pos = proj_pos + np.array([0.0, 0.0, 0.5])
+        glRasterPos3fv(label_pos)
+        label = str(i + 1).encode('ascii')
+        glutBitmapString(font, label)
+    glEnable(GL_DEPTH_TEST)
+
     # Draw FOV as wireframe lines
     glDisable(GL_BLEND)
     glColor3f(1.0, 1.0, 1.0)
