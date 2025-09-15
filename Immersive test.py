@@ -1,10 +1,13 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib import cm
 import matplotlib.image as mpimg
-from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from concurrent.futures import ProcessPoolExecutor
+
+import sys
+from OpenGL.GL import *
+from OpenGL.GLU import *
+from OpenGL.GLUT import *
 
 # Vector utility functions
 def normalize(v):
@@ -122,6 +125,151 @@ def compute_chunk(start, size):
 
     return local_hits, local_colors
 
+
+def init():
+    global texture_id, dome_texture
+    texture_id = glGenTextures(1)
+    glBindTexture(GL_TEXTURE_2D, texture_id)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, img_width, img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+    glEnable(GL_TEXTURE_2D)
+    glEnable(GL_DEPTH_TEST)
+    glClearColor(0.0, 0.0, 0.0, 1.0)
+    glEnable(GL_BLEND)
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+
+def reshape(width, height):
+    if height == 0:
+        height = 1
+    glViewport(0, 0, width, height)
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    gluPerspective(60.0, float(width)/float(height), 0.1, 100.0)
+    glMatrixMode(GL_MODELVIEW)
+
+
+def mouse(button, state, x, y):
+    global left_button_down, mouse_x, mouse_y, camera_radius
+    if button == GLUT_LEFT_BUTTON:
+        if state == GLUT_DOWN:
+            left_button_down = True
+            mouse_x = x
+            mouse_y = y
+        else:
+            left_button_down = False
+    elif button == 3:  # Wheel up - zoom in
+        if state == GLUT_DOWN:
+            camera_radius *= 0.9
+            camera_radius = max(dome_radius * 0.1, camera_radius)
+            glutPostRedisplay()
+    elif button == 4:  # Wheel down - zoom out
+        if state == GLUT_DOWN:
+            camera_radius *= 1.1
+            camera_radius = min(dome_radius * 0.99, camera_radius)
+            glutPostRedisplay()
+
+
+def motion(x, y):
+    global camera_theta, camera_phi, mouse_x, mouse_y, left_button_down
+    if left_button_down:
+        dx = x - mouse_x
+        dy = y - mouse_y
+        camera_theta += dx * 0.5  # Adjust sensitivity as needed
+        camera_phi -= dy * 0.5
+        camera_phi = max(0.01, min(np.pi - 0.01, camera_phi))
+        mouse_x = x
+        mouse_y = y
+        glutPostRedisplay()
+
+
+def keyboard(key, x, y):
+    global camera_radius
+    if key == b'q' or key == b'\x1b':
+        sys.exit(0)
+    elif key == b'z':
+        camera_radius *= 0.9
+        camera_radius = max(dome_radius * 0.1, camera_radius)
+        glutPostRedisplay()
+    elif key == b'x':
+        camera_radius *= 1.1
+        camera_radius = min(dome_radius * 0.99, camera_radius)
+        glutPostRedisplay()
+    glutPostRedisplay()
+
+
+def display():
+    global camera_theta, camera_phi, camera_radius
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    glLoadIdentity()
+    # Camera position
+    ex = camera_radius * np.sin(camera_phi) * np.cos(camera_theta)
+    ey = camera_radius * np.sin(camera_phi) * np.sin(camera_theta)
+    ez = camera_radius * np.cos(camera_phi)
+    gluLookAt(ex, ey, ez, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    glBindTexture(GL_TEXTURE_2D, texture_id)
+    # Draw dome inner surface
+    q = gluNewQuadric()
+    gluQuadricTexture(q, GL_TRUE)
+    gluQuadricOrientation(q, GLU_INSIDE)
+    gluQuadricNormals(q, GLU_SMOOTH)
+    gluSphere(q, dome_radius, 64, 32)
+    gluDeleteQuadric(q)
+    # Draw mirrors
+    glDisable(GL_TEXTURE_2D)
+    glColor3f(0.7, 0.7, 0.7)
+    for i in range(3):
+        mirror_center = mirror_positions[i]
+        glPushMatrix()
+        glTranslated(mirror_center[0], mirror_center[1], mirror_center[2])
+        q = gluNewQuadric()
+        gluSphere(q, mirror_radius, 20, 20)
+        gluDeleteQuadric(q)
+        glPopMatrix()
+    # Draw projectors
+    glColor3f(0.0, 0.0, 1.0)
+    glPointSize(8.0)
+    glBegin(GL_POINTS)
+    for proj_pos in projector_positions:
+        glVertex3fv(proj_pos)
+    glEnd()
+    # Draw FOV as wireframe lines
+    glDisable(GL_BLEND)
+    glColor3f(1.0, 1.0, 1.0)
+    glLineWidth(2.0)
+    glBegin(GL_LINES)
+    for i in range(3):
+        proj_pos = projector_positions[i]
+        mirror_center = mirror_positions[i]
+        central_dir = normalize(mirror_center - proj_pos)
+        u, v = get_ortho_basis(central_dir)
+        dist_to_mirror = np.linalg.norm(mirror_center - proj_pos) - mirror_radius
+        tan_half = np.tan(fov / 2)
+        wx = dist_to_mirror * tan_half * aspect
+        wy = dist_to_mirror * tan_half
+        base_center = proj_pos + dist_to_mirror * central_dir
+        corners = [
+            base_center + wx * u + wy * v,
+            base_center + wx * u - wy * v,
+            base_center - wx * u - wy * v,
+            base_center - wx * u + wy * v
+        ]
+        # Lines from projector to corners
+        for corner in corners:
+            glVertex3fv(proj_pos)
+            glVertex3fv(corner)
+        # Quad edges
+        for j in range(4):
+            glVertex3fv(corners[j])
+            glVertex3fv(corners[(j + 1) % 4])
+    glEnd()
+    glLineWidth(1.0)
+    glEnable(GL_TEXTURE_2D)
+    glutSwapBuffers()
+
 # Scene parameters
 dome_center = np.array([0.0, 0.0, 0.0])
 dome_radius = 10.0
@@ -150,8 +298,18 @@ aspect = 1.0  # Square aspect ratio
 img_height = 200  # Pixels for latitude (phi: 0 to pi)
 img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
 
+# OpenGL globals
+dome_texture = None
+texture_id = 0
+camera_theta = 0.0
+camera_phi = np.pi / 2.0
+camera_radius = dome_radius * 0.8
+mouse_x = 0
+mouse_y = 0
+left_button_down = False
+
 if __name__ == "__main__":
-    image_path = r'/home/zeke/Documents/Immersive/Raytracer/Python-Raytracer-master/images/Screenshot at 2025-08-23 13-24-18.png'
+    image_path = r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png'
     projector_image = mpimg.imread(image_path)
     img_proj_h, img_proj_w = projector_image.shape[:2]
 
@@ -189,72 +347,23 @@ if __name__ == "__main__":
     plt.ylabel('Latitude (degrees)')
     plt.show()
 
-    # 3D visualization of dome coverage from center view
-    fig = plt.figure(figsize=(10, 10))
-    ax = fig.add_subplot(111, projection='3d')
+    # Prepare texture data
+    dome_texture = (np.clip(dome_image, 0, 1) * 255).astype(np.uint8)
 
-    theta = np.linspace(0, 2 * np.pi, img_width)
-    half_height = img_height // 2
-    phi = np.linspace(0, np.pi / 2, half_height)
-    THETA, PHI = np.meshgrid(theta, phi)
-
-    X = dome_radius * np.sin(PHI) * np.cos(THETA)
-    Y = dome_radius * np.sin(PHI) * np.sin(THETA)
-    Z = dome_radius * np.cos(PHI)
-
-    # Use upper half of dome_image for colors
-    facecolors = np.dstack((dome_image[:half_height, :, :], np.ones((half_height, img_width, 1))))
-
-    ax.plot_surface(X, Y, Z, facecolors=facecolors, shade=True, antialiased=True, alpha=0.8)
-
-    # Draw FOV triangles for all projectors
-    fov_triangles = []
-    for i in range(3):
-        proj_pos = projector_positions[i]
-        mirror_center = mirror_positions[i]
-        central_dir = normalize(mirror_center - proj_pos)
-        u, v = get_ortho_basis(central_dir)
-        dist_to_mirror = np.linalg.norm(mirror_center - proj_pos) - mirror_radius
-        tan_half = np.tan(fov / 2)
-        wx = dist_to_mirror * tan_half * aspect
-        wy = dist_to_mirror * tan_half
-        base_center = proj_pos + dist_to_mirror * central_dir
-        corners = [
-            base_center + wx * u + wy * v,
-            base_center + wx * u - wy * v,
-            base_center - wx * u - wy * v,
-            base_center - wx * u + wy * v
-        ]
-        for j in range(4):
-            p1 = proj_pos
-            p2 = corners[j]
-            p3 = corners[(j + 1) % 4]
-            fov_triangles.append([p1, p2, p3])
-
-    ax.add_collection3d(Poly3DCollection(fov_triangles, facecolors='red', linewidths=1, edgecolors='darkred', alpha=.25))
-
-    # Label projectors
-    for i in range(3):
-        proj_pos = projector_positions[i]
-        ax.text(proj_pos[0], proj_pos[1], proj_pos[2] + 0.1, f'P{i+1}', color='blue', fontsize=12, ha='center')
-
-    # Draw mirrors as full spheres
-    mirror_theta = np.linspace(0, 2 * np.pi, 20)
-    mirror_phi = np.linspace(0, np.pi, 20)
-    MIRROR_THETA, MIRROR_PHI = np.meshgrid(mirror_theta, mirror_phi)
-    for i in range(3):
-        mirror_center = mirror_positions[i]
-        Mx = mirror_center[0] + mirror_radius * np.sin(MIRROR_PHI) * np.cos(MIRROR_THETA)
-        My = mirror_center[1] + mirror_radius * np.sin(MIRROR_PHI) * np.sin(MIRROR_THETA)
-        Mz = mirror_center[2] + mirror_radius * np.cos(MIRROR_PHI)
-        ax.plot_surface(Mx, My, Mz, color='silver', alpha=0.7)
-
-    ax.set_title('3D Dome Projection: Inward Pointing Projectors to Central Mirror')
-    ax.set_xlabel('X')
-    ax.set_ylabel('Y')
-    ax.set_zlabel('Z')
-
-    # Set view to simulate inside view (looking out)
-    ax.view_init(elev=0, azim=0)
-
-    plt.show()
+    # OpenGL visualization with PTZ
+    glutInit(sys.argv)
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
+    glutInitWindowSize(1000, 800)
+    glutCreateWindow(b"3D Dome Projection with PTZ Controls")
+    init()
+    glutDisplayFunc(display)
+    glutReshapeFunc(reshape)
+    glutMouseFunc(mouse)
+    glutMotionFunc(motion)
+    glutKeyboardFunc(keyboard)
+    print("PTZ Controls:")
+    print("- Drag left mouse: Pan / Tilt")
+    print("- Mouse wheel: Zoom in / out")
+    print("- Keyboard 'z': Zoom in, 'x': Zoom out")
+    print("- 'q' or ESC: Quit")
+    glutMainLoop()
