@@ -216,7 +216,14 @@ def display():
     gluQuadricTexture(q, GL_TRUE)
     gluQuadricOrientation(q, GLU_INSIDE)
     gluQuadricNormals(q, GLU_SMOOTH)
+
+    # Clip to upper hemisphere (z >= 0)
+    glEnable(GL_CLIP_PLANE0)
+    plane = (GLdouble * 4)(0.0, 0.0, 1.0, 0.0)
+    glClipPlane(GL_CLIP_PLANE0, plane)
     gluSphere(q, dome_radius, 64, 32)
+    glDisable(GL_CLIP_PLANE0)
+
     gluDeleteQuadric(q)
     # Draw mirrors
     glDisable(GL_TEXTURE_2D)
