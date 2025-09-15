@@ -9,6 +9,13 @@ from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
 
+# User-configurable image paths for each projector (edit these to use separate images)
+image_paths = [
+    r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png',
+    r'/home/zeke/Desktop/Screenshot at 2025-08-23 13-24-18.png',
+    r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png'
+]
+
 # Vector utility functions
 def normalize(v):
     norm = np.linalg.norm(v)
@@ -58,6 +65,12 @@ def get_ortho_basis(central_dir):
     u = normalize(np.cross(central_dir, tmp))
     v = normalize(np.cross(central_dir, u))
     return u, v
+
+def load_projector_images(image_paths):
+    global projector_images, img_proj_hs, img_proj_ws
+    projector_images = [mpimg.imread(path) for path in image_paths]
+    img_proj_hs = [img.shape[0] for img in projector_images]
+    img_proj_ws = [img.shape[1] for img in projector_images]
 
 def compute_chunk(start, size):
     local_hits = np.zeros((img_height, img_width))
@@ -115,11 +128,11 @@ def compute_chunk(start, size):
         row = int(np.clip(v_tex * img_height, 0, img_height - 1))
 
         # Sample projector image
-        u_img = (su + 1) / 2 * (img_proj_w - 1)
-        v_img = (1 - sv) / 2 * (img_proj_h - 1)
-        iu_img = int(np.clip(u_img, 0, img_proj_w - 1))
-        iv_img = int(np.clip(v_img, 0, img_proj_h - 1))
-        color = projector_image[iv_img, iu_img]
+        u_img = (su + 1) / 2 * (img_proj_ws[i] - 1)
+        v_img = (1 - sv) / 2 * (img_proj_hs[i] - 1)
+        iu_img = int(np.clip(u_img, 0, img_proj_ws[i] - 1))
+        iv_img = int(np.clip(v_img, 0, img_proj_hs[i] - 1))
+        color = projector_images[i][iv_img, iu_img]
         local_colors[row, col] += color
         local_hits[row, col] += 1
 
@@ -321,6 +334,9 @@ img_height = 200  # Pixels for latitude (phi: 0 to pi)
 img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
 
 # OpenGL globals
+projector_images = None
+img_proj_hs = None
+img_proj_ws = None
 dome_texture = None
 texture_id = 0
 camera_theta = 0.0
@@ -331,10 +347,6 @@ mouse_y = 0
 left_button_down = False
 
 if __name__ == "__main__":
-    image_path = r'/home/zeke/Desktop/Screenshot at 2025-08-20 14-50-24.png'
-    projector_image = mpimg.imread(image_path)
-    img_proj_h, img_proj_w = projector_image.shape[:2]
-
     # Accumulators for all projectors
     total_hits = np.zeros((img_height, img_width))
     total_colors = np.zeros((img_height, img_width, 3))
@@ -349,7 +361,7 @@ if __name__ == "__main__":
         size = chunk_size if w < num_workers - 1 else total_rays - start
         chunks.append((start, size))
 
-    with ProcessPoolExecutor(max_workers=num_workers) as executor:
+    with ProcessPoolExecutor(max_workers=num_workers, initializer=load_projector_images, initargs=(image_paths,)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
         for future in futures:
             hits, colors = future.result()
@@ -391,3 +403,4 @@ if __name__ == "__main__":
     print("- Arrow keys: Look around")
     print("- 'q' or ESC: Quit")
     glutMainLoop()
+
