@@ -74,8 +74,10 @@ def load_projector_images(image_paths):
     img_proj_ws = [img.shape[1] for img in projector_images]
 
 def compute_chunk(start, size):
-    local_hits = np.zeros((img_height, img_width))
-    local_colors = np.zeros((img_height, img_width, 3))
+    local_dome_hits = np.zeros((img_height, img_width))
+    local_dome_colors = np.zeros((img_height, img_width, 3))
+    local_mirror_hits = [np.zeros((mirror_h, mirror_w)) for _ in range(3)]
+    local_mirror_colors = [np.zeros((mirror_h, mirror_w, 3)) for _ in range(3)]
     total_per_proj = num_u * num_v
     for gidx in range(start, start + size):
         i = gidx // total_per_proj
@@ -106,6 +108,31 @@ def compute_chunk(start, size):
         if np.dot(ray.direction, n) > 0:
             continue  # Back face
         
+        # Sample projector image for this ray
+        u_img = (su + 1) / 2 * (img_proj_ws[i] - 1)
+        v_img = (1 - sv) / 2 * (img_proj_hs[i] - 1)
+        iu_img = int(np.clip(u_img, 0, img_proj_ws[i] - 1))
+        iv_img = int(np.clip(v_img, 0, img_proj_hs[i] - 1))
+        color = projector_images[i][iv_img, iu_img]
+        
+        # Accumulate on mirror
+        pole = -central_dir
+        dir_hit = normalize(hit_pos - mirror_center)
+        dot_p = np.dot(dir_hit, pole)
+        if dot_p < 0:
+            continue
+        phi = np.arccos(np.clip(dot_p, 0, 1))
+        u_basis, v_basis = get_ortho_basis(pole)
+        theta = np.arctan2(np.dot(dir_hit, v_basis), np.dot(dir_hit, u_basis))
+        u_tex = (theta + np.pi) / (2 * np.pi)
+        v_tex = phi / np.pi
+        u_tex = 1 - u_tex  # Flip horizontal for correct orientation
+        v_tex = 1 - v_tex  # Flip vertical for correct orientation
+        col_m = int(np.clip(u_tex * mirror_w, 0, mirror_w - 1))
+        row_m = int(np.clip(v_tex * mirror_h, 0, mirror_h - 1))
+        local_mirror_colors[i][row_m, col_m] += color
+        local_mirror_hits[i][row_m, col_m] += 1
+        
         # Reflect
         reflected_dir = reflect(ray.direction, n)
         new_ray = Ray(hit_pos, reflected_dir)
@@ -121,27 +148,21 @@ def compute_chunk(start, size):
         r = np.linalg.norm(dome_pos)
         if r < 1e-5:
             continue
-        theta = np.arctan2(y, x)
+        theta = np.arctan2(x, -y)
         phi = np.arccos(np.clip(z / r, -1, 1))
         u_tex = (theta + np.pi) / (2 * np.pi)
         v_tex = phi / np.pi
         col = int(np.clip(u_tex * img_width, 0, img_width - 1))
         row = int(np.clip(v_tex * img_height, 0, img_height - 1))
 
-        # Sample projector image
-        u_img = (su + 1) / 2 * (img_proj_ws[i] - 1)
-        v_img = (1 - sv) / 2 * (img_proj_hs[i] - 1)
-        iu_img = int(np.clip(u_img, 0, img_proj_ws[i] - 1))
-        iv_img = int(np.clip(v_img, 0, img_proj_hs[i] - 1))
-        color = projector_images[i][iv_img, iu_img]
-        local_colors[row, col] += color
-        local_hits[row, col] += 1
+        local_dome_colors[row, col] += color
+        local_dome_hits[row, col] += 1
 
-    return local_hits, local_colors
+    return local_dome_hits, local_dome_colors, local_mirror_hits, local_mirror_colors
 
 
 def init():
-    global texture_id, dome_texture
+    global texture_id, dome_texture, mirror_textures, mirror_texture_ids
     texture_id = glGenTextures(1)
     glBindTexture(GL_TEXTURE_2D, texture_id)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
@@ -149,6 +170,17 @@ def init():
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, img_width, img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+
+    mirror_texture_ids = glGenTextures(3)
+    for i in range(3):
+        tid = mirror_texture_ids[i]
+        glBindTexture(GL_TEXTURE_2D, tid)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, mirror_w, mirror_h, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
+
     glEnable(GL_TEXTURE_2D)
     glEnable(GL_DEPTH_TEST)
     glClearColor(0.0, 0.0, 0.0, 1.0)
@@ -255,16 +287,33 @@ def display():
 
     gluDeleteQuadric(q)
     # Draw mirrors
-    glDisable(GL_TEXTURE_2D)
-    glColor3f(0.7, 0.7, 0.7)
+    glColor3f(1.0, 1.0, 1.0)
     for i in range(3):
+        proj_pos = projector_positions[i]
         mirror_center = mirror_positions[i]
+        central_dir = normalize(mirror_center - proj_pos)
+        pole = -central_dir
         glPushMatrix()
         glTranslated(mirror_center[0], mirror_center[1], mirror_center[2])
+        # Rotate to align local z with pole
+        up = np.array([0.0, 0.0, 1.0])
+        dot_up_pole = np.dot(up, pole)
+        if abs(dot_up_pole) < 0.999:
+            axis = np.cross(up, pole)
+            axis_norm = np.linalg.norm(axis)
+            if axis_norm > 1e-6:
+                axis = axis / axis_norm
+                angle = np.arccos(np.clip(dot_up_pole, -1, 1))
+                glRotatef(np.degrees(angle), axis[0], axis[1], axis[2])
+        glBindTexture(GL_TEXTURE_2D, mirror_texture_ids[i])
         q = gluNewQuadric()
-        gluSphere(q, mirror_radius, 20, 20)
+        gluQuadricTexture(q, GL_TRUE)
+        gluQuadricOrientation(q, GLU_OUTSIDE)
+        gluQuadricNormals(q, GLU_SMOOTH)
+        gluSphere(q, mirror_radius, 32, 16)
         gluDeleteQuadric(q)
         glPopMatrix()
+    glDisable(GL_TEXTURE_2D)
     # Draw projectors
     glColor3f(0.0, 0.0, 1.0)
     glPointSize(8.0)
@@ -275,7 +324,7 @@ def display():
 
     # Draw projector labels
     glColor3f(1.0, 1.0, 1.0)
-    font = GLUT_BITMAP_HELVETICA_12
+    font = GLUT_BITMAP_8_BY_13
     glDisable(GL_DEPTH_TEST)
     for i, proj_pos in enumerate(projector_positions):
         label_pos = proj_pos + np.array([0.0, 0.0, 0.5])
@@ -316,6 +365,80 @@ def display():
     glEnd()
     glLineWidth(1.0)
     glEnable(GL_TEXTURE_2D)
+
+    # Debug: Draw 5 ray paths from projector 3 (i=2)
+    if debug_rays:
+        global first_draw
+        i = 2  # Projector 3
+        proj_pos = projector_positions[i]
+        mirror_center = mirror_positions[i]
+        central_dir = normalize(mirror_center - proj_pos)
+        u, v = get_ortho_basis(central_dir)
+        fov_rad = fov / 2
+        aspect_ratio = aspect
+
+        # 5 sample points: center and inset edges for angled rays that hit
+        samples = [
+            (0.0, 0.0),  # Center
+            (0.5, 0.5),  # Top-right
+            (0.5, -0.5), # Bottom-right
+            (-0.5, 0.5), # Top-left
+            (-0.5, -0.5) # Bottom-left
+        ]
+
+        glDisable(GL_TEXTURE_2D)
+        glDisable(GL_BLEND)
+        glLineWidth(3.0)
+
+        for su, sv in samples:
+            dx = su * np.tan(fov_rad) * aspect_ratio
+            dy = sv * np.tan(fov_rad)
+            local_dir = central_dir + dx * u + dy * v
+            ray_dir = normalize(local_dir)
+            ray = Ray(proj_pos, ray_dir)
+
+            # Mirror intersection
+            mirror_hit = ray_sphere_intersect(ray, mirror_center, mirror_radius)
+            if mirror_hit is None:
+                if first_draw:
+                    print(f"Debug: Ray with su={su:.2f}, sv={sv:.2f} misses mirror")
+                continue
+            t_m, hit_pos = mirror_hit
+            n = normalize(hit_pos - mirror_center)
+            if np.dot(ray.direction, n) > 0:
+                if first_draw:
+                    print(f"Debug: Ray with su={su:.2f}, sv={sv:.2f} hits back face (dot={np.dot(ray.direction, n):.3f})")
+                continue  # Back face
+
+            # Draw projector to mirror (green)
+            glColor3f(0.0, 1.0, 0.0)
+            glBegin(GL_LINES)
+            glVertex3fv(proj_pos)
+            glVertex3fv(hit_pos)
+            glEnd()
+
+            # Reflect to dome
+            reflected_dir = reflect(ray.direction, n)
+            new_ray = Ray(hit_pos, reflected_dir)
+            dome_hit = ray_sphere_intersect(new_ray, dome_center, dome_radius)
+            if dome_hit is None:
+                continue
+            t_d, dome_pos = dome_hit
+
+            # Draw mirror to dome (blue)
+            glColor3f(0.0, 0.0, 1.0)
+            glBegin(GL_LINES)
+            glVertex3fv(hit_pos)
+            glVertex3fv(dome_pos)
+            glEnd()
+
+        glLineWidth(1.0)
+        glEnable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+
+        if first_draw:
+            first_draw = False
+
     glutSwapBuffers()
 
 # Scene parameters
@@ -346,12 +469,17 @@ aspect = 1.0  # Square aspect ratio
 img_height = 200  # Pixels for latitude (phi: 0 to pi)
 img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
 
+mirror_h = 128
+mirror_w = 256
+
 # OpenGL globals
 projector_images = None
 img_proj_hs = None
 img_proj_ws = None
 dome_texture = None
 texture_id = 0
+mirror_textures = None
+mirror_texture_ids = None
 camera_theta = 0.0
 camera_phi = np.pi / 2.0
 camera_radius = dome_radius * 0.8
@@ -359,10 +487,16 @@ mouse_x = 0
 mouse_y = 0
 left_button_down = False
 
+debug_rays = True  # Set to False to disable ray path visualization
+first_draw = True  # For one-time debug prints
+
 if __name__ == "__main__":
     # Accumulators for all projectors
-    total_hits = np.zeros((img_height, img_width))
-    total_colors = np.zeros((img_height, img_width, 3))
+    total_dome_hits = np.zeros((img_height, img_width))
+    total_dome_colors = np.zeros((img_height, img_width, 3))
+
+    total_mirror_hits = [np.zeros((mirror_h, mirror_w)) for _ in range(3)]
+    total_mirror_colors = [np.zeros((mirror_h, mirror_w, 3)) for _ in range(3)]
 
     # Parallel simulation across 28 cores
     total_rays = 3 * num_u * num_v
@@ -377,14 +511,25 @@ if __name__ == "__main__":
     with ProcessPoolExecutor(max_workers=num_workers, initializer=load_projector_images, initargs=(image_paths,)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
         for future in futures:
-            hits, colors = future.result()
-            total_hits += hits
-            total_colors += colors
+            d_hits, d_cols, m_hits, m_cols = future.result()
+            total_dome_hits += d_hits
+            total_dome_colors += d_cols
+            for j in range(3):
+                total_mirror_hits[j] += m_hits[j]
+                total_mirror_colors[j] += m_cols[j]
 
     # Compute dome image
     dome_image = np.zeros((img_height, img_width, 3))
-    mask = total_hits > 0
-    dome_image[mask] = total_colors[mask] / total_hits[mask][:, np.newaxis]
+    mask = total_dome_hits > 0
+    dome_image[mask] = total_dome_colors[mask] / total_dome_hits[mask][:, np.newaxis]
+
+    # Compute mirror images
+    mirror_images = []
+    for j in range(3):
+        m_mask = total_mirror_hits[j] > 0
+        m_image = np.zeros((mirror_h, mirror_w, 3))
+        m_image[m_mask] = total_mirror_colors[j][m_mask] / total_mirror_hits[j][m_mask][:, np.newaxis]
+        mirror_images.append(m_image)
 
     # Visualize projected image
     plt.figure(figsize=(10, 5))
@@ -396,6 +541,8 @@ if __name__ == "__main__":
 
     # Prepare texture data
     dome_texture = (np.clip(dome_image, 0, 1) * 255).astype(np.uint8)
+
+    mirror_textures = [(np.clip(m_img, 0, 1) * 255).astype(np.uint8) for m_img in mirror_images]
 
     # OpenGL visualization with PTZ
     glutInit(sys.argv)
