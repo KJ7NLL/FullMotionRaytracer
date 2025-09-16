@@ -7,13 +7,9 @@ from OpenGL.GLUT import GLUT_BITMAP_8_BY_13
 
 from raytracer import normalize, reflect, Ray, ray_sphere_intersect, get_ortho_basis
 
-# Module globals for camera and rendering
-camera_theta = 0.0
-camera_phi = np.pi / 2.0
-camera_radius = None  # Set in run_visualization
-mouse_x = 0
-mouse_y = 0
-left_button_down = False
+from input_handler import InputHandler
+
+# Module globals for rendering
 texture_id = 0
 mirror_texture_ids = None
 first_draw = True
@@ -67,74 +63,16 @@ def reshape(width, height):
     gluPerspective(60.0, float(width)/float(height), 0.1, 100.0)
     glMatrixMode(GL_MODELVIEW)
 
-def mouse(button, state, x, y):
-    global left_button_down, mouse_x, mouse_y, camera_radius
-    if button == GLUT_LEFT_BUTTON:
-        if state == GLUT_DOWN:
-            left_button_down = True
-            mouse_x = x
-            mouse_y = y
-        else:
-            left_button_down = False
-    elif button == 3:  # Wheel up - zoom in
-        if state == GLUT_DOWN:
-            camera_radius *= 0.9
-            camera_radius = max(dome_radius * 0.1, camera_radius)
-            glutPostRedisplay()
-    elif button == 4:  # Wheel down - zoom out
-        if state == GLUT_DOWN:
-            camera_radius *= 1.1
-            camera_radius = min(dome_radius * 0.99, camera_radius)
-            glutPostRedisplay()
 
-def motion(x, y):
-    global camera_theta, camera_phi, mouse_x, mouse_y, left_button_down
-    if left_button_down:
-        dx = x - mouse_x
-        dy = y - mouse_y
-        camera_theta += dx * 0.5  # Adjust sensitivity as needed
-        camera_phi -= dy * 0.5
-        camera_phi = max(0.01, min(np.pi - 0.01, camera_phi))
-        mouse_x = x
-        mouse_y = y
-        glutPostRedisplay()
-
-def keyboard(key, x, y):
-    global camera_radius
-    if key == b'q' or key == b'\x1b':
-        sys.exit(0)
-    elif key == b'z':
-        camera_radius *= 0.9
-        camera_radius = max(dome_radius * 0.1, camera_radius)
-        glutPostRedisplay()
-    elif key == b'x':
-        camera_radius *= 1.1
-        camera_radius = min(dome_radius * 0.99, camera_radius)
-        glutPostRedisplay()
-    glutPostRedisplay()
-
-def special_keyboard(key, x, y):
-    global camera_theta, camera_phi
-    if key == GLUT_KEY_LEFT:
-        camera_theta -= 0.1
-    elif key == GLUT_KEY_RIGHT:
-        camera_theta += 0.1
-    elif key == GLUT_KEY_UP:
-        camera_phi -= 0.1
-        camera_phi = max(0.01, camera_phi)
-    elif key == GLUT_KEY_DOWN:
-        camera_phi += 0.1
-        camera_phi = min(np.pi - 0.01, camera_phi)
-    glutPostRedisplay()
 
 def display():
-    global camera_theta, camera_phi, camera_radius
+    global input_handler
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     glLoadIdentity()
     # Camera position
-    ex = camera_radius * np.sin(camera_phi) * np.cos(camera_theta)
-    ey = camera_radius * np.sin(camera_phi) * np.sin(camera_theta)
-    ez = camera_radius * np.cos(camera_phi)
+    ex = input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.cos(input_handler.camera_theta)
+    ey = input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.sin(input_handler.camera_theta)
+    ez = input_handler.camera_radius * np.cos(input_handler.camera_phi)
     gluLookAt(ex, ey, ez, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
     glBindTexture(GL_TEXTURE_2D, texture_id)
     # Draw dome inner surface
@@ -307,8 +245,7 @@ def display():
     glutSwapBuffers()
 
 def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, p_projector_positions, p_mirror_positions, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
-    global camera_radius, projector_positions, mirror_positions, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
-    camera_radius = p_dome_radius * 0.8
+    global input_handler, projector_positions, mirror_positions, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
     projector_positions = p_projector_positions
     mirror_positions = p_mirror_positions
     dome_center = p_dome_center
@@ -323,6 +260,9 @@ def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, 
     first_draw = True
     debug_rays = p_debug_rays
 
+    input_handler = InputHandler(dome_radius)
+    input_handler.camera_radius = p_dome_radius * 0.8
+
     glutInit(sys.argv)
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
     glutInitWindowSize(1000, 800)
@@ -330,10 +270,10 @@ def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, 
     init(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h)
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
-    glutMouseFunc(mouse)
-    glutMotionFunc(motion)
-    glutKeyboardFunc(keyboard)
-    glutSpecialFunc(special_keyboard)
+    glutMouseFunc(input_handler.mouse)
+    glutMotionFunc(input_handler.motion)
+    glutKeyboardFunc(input_handler.keyboard)
+    glutSpecialFunc(input_handler.special_keyboard)
     print("PTZ Controls:")
     print("- Drag left mouse: Pan / Tilt")
     print("- Mouse wheel: Zoom in / out")
