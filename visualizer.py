@@ -244,9 +244,9 @@ def display():
 
     glutSwapBuffers()
 
-def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, p_projector_positions, p_mirror_positions, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
+def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, projectors, p_mirror_positions, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
     global input_handler, projector_positions, mirror_positions, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
-    projector_positions = p_projector_positions
+    projector_positions = [p.position for p in projectors]
     mirror_positions = p_mirror_positions
     dome_center = p_dome_center
     dome_radius = p_dome_radius

@@ -11,6 +11,7 @@ from OpenGL.GLUT import *
 
 from raytracer import compute_projection
 from visualizer import run_visualization
+from projector import Projector
 
 # User-configurable image paths for each projector (edit these to use separate images)
 image_paths = [
@@ -51,43 +52,18 @@ img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
 mirror_h = 128
 mirror_w = 256
 
-# Scene parameters
-dome_center = np.array([0.0, 0.0, 0.0])
-dome_radius = 10.0
-
-mirror_radius = 1.0
-projector_distance = 5.0
-mirror_distance = 3.0
-
-# Positions for 3 projectors and mirrors at 120 degrees
-projector_positions = []
-mirror_positions = []
-for i in range(3):
-    ang = 2 * np.pi * i / 3
-    dir_vec = np.array([np.cos(ang), np.sin(ang), 0.0])
-    proj_pos = projector_distance * dir_vec
-    mirror_pos = mirror_distance * dir_vec
-    projector_positions.append(proj_pos)
-    mirror_positions.append(mirror_pos)
-
-# Simulation parameters
-fov = np.pi / 3  # 60 degrees field of view
-num_u = 1000  # Samples in u (horizontal)
-num_v = 1000  # Samples in v (vertical)
-aspect = 1.0  # Square aspect ratio
-
-img_height = 200  # Pixels for latitude (phi: 0 to pi)
-img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
-
-mirror_h = 128
-mirror_w = 256
-
 projector_positions = np.array(projector_positions)
 mirror_positions = np.array(mirror_positions)
 
+# Create projectors list
+projectors = [
+    Projector(image_paths[i], projector_positions[i], [1.0, 0.0, 0.0, 0.0])
+    for i in range(3)
+]
+
 if __name__ == "__main__":
     dome_image, mirror_images = compute_projection(
-        image_paths, projector_positions, mirror_positions, dome_center, dome_radius,
+        projectors, mirror_positions, dome_center, dome_radius,
         mirror_radius, fov, num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w
     )
 
@@ -106,6 +82,6 @@ if __name__ == "__main__":
 
     # Run 3D visualization
     run_visualization(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h,
-                      projector_positions, mirror_positions, dome_center, dome_radius,
+                      projectors, mirror_positions, dome_center, dome_radius,
                       mirror_radius, fov, aspect, p_debug_rays=True)
 
