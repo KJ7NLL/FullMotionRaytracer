@@ -53,6 +53,7 @@ projector_positions_global = None
 projector_orientations_global = None # New: global for projector orientations
 mirror_positions_global = None
 mirror_orientations_global = None
+mirror_to_global_transforms_global = None # New: global for mirror to global transforms
 dome_center_global = None
 dome_radius_global = None
 mirror_radius_global = None
@@ -72,12 +73,13 @@ def load_projector_images(projectors):
     img_proj_ws = [p.image_width for p in projectors]
 
 def init_worker(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius, mirror_radius, fov, num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w):
-    global projector_images, img_proj_hs, img_proj_ws, projector_positions_global, projector_orientations_global, mirror_positions_global, mirror_orientations_global, dome_center_global, dome_radius_global, mirror_radius_global, fov_global, num_u_global, num_v_global, aspect_global, img_height_global, img_width_global, mirror_h_global, mirror_w_global
+    global projector_images, img_proj_hs, img_proj_ws, projector_positions_global, projector_orientations_global, mirror_positions_global, mirror_orientations_global, mirror_to_global_transforms_global, dome_center_global, dome_radius_global, mirror_radius_global, fov_global, num_u_global, num_v_global, aspect_global, img_height_global, img_width_global, mirror_h_global, mirror_w_global
     load_projector_images(projectors)
     projector_positions_global = [p.position for p in projectors]
-    projector_orientations_global = projector_orientations # Assign global projector orientations
+    projector_orientations_global = projector_orientations
     mirror_positions_global = mirror_positions
     mirror_orientations_global = mirror_orientations
+    mirror_to_global_transforms_global = [p.mirror_to_global_transform for p in projectors]
     dome_center_global = dome_center
     dome_radius_global = dome_radius
     mirror_radius_global = mirror_radius
@@ -107,6 +109,7 @@ def compute_chunk(start, size):
         proj_orientation = projector_orientations_global[i] # Get projector's orientation
         mirror_center = mirror_positions_global[i]
         mirror_orientation = mirror_orientations_global[i]
+        mirror_to_global_transform = mirror_to_global_transforms_global[i] # Get mirror's local to global transform
         
         central_dir = proj_orientation # Use projector's explicit orientation as central direction
         u, v = get_ortho_basis(central_dir)
@@ -138,6 +141,66 @@ def compute_chunk(start, size):
         color = projector_images[i][iv_img, iu_img]
         
         # Accumulate on mirror
+        # To map texture to the mirror in its local coordinate system,
+        # we need to transform the hit_pos into the mirror's local space.
+        # The inverse of mirror_to_global_transform will transform from global to local.
+        global_to_mirror_transform = np.linalg.inv(mirror_to_global_transform)
+        hit_pos_local = global_to_mirror_transform @ (hit_pos - mirror_center) # Translate then rotate
+        
+        # Now, calculate texture coordinates based on hit_pos_local
+        # Assuming the mirror's local Z-axis is its normal, and X/Y define its surface.
+        # For a spherical mirror, we can use spherical coordinates in its local frame.
+        # The 'pole' for texture mapping should be in the mirror's local coordinate system.
+        # Let's assume the local Z-axis is the normal, and the texture pole is along the local -Z axis.
+        
+        # The original 'pole' was -central_dir. This was a global direction.
+        # We need a local pole. If the mirror's local Z is its normal, then -Z is "backwards"
+        # from the mirror's perspective.
+        
+        # For a spherical mirror, the texture mapping is typically based on the normal at the hit point.
+        # The normal 'n' is in global coordinates. We need to transform it to local coordinates
+        # to get the local normal for texture mapping.
+        n_local = global_to_mirror_transform @ n
+        
+        # The pole for texture mapping should be relative to the mirror's local orientation.
+        # If the mirror's local Z-axis is its normal, then the "pole" for texture mapping
+        # could be considered the direction *opposite* to the local normal, or a fixed local direction.
+        # For simplicity, let's assume the texture mapping is still based on the global normal,
+        # but we are now considering the mirror's local coordinate system for the texture space.
+        
+        # Re-evaluating the texture mapping for the mirror:
+        # The original texture mapping used `pole = -central_dir`. This `central_dir` is `proj_orientation`.
+        # This means the texture mapping was oriented relative to the projector's direction.
+        # If we want the texture to be fixed to the mirror's local coordinate system,
+        # then the `pole` should be a fixed direction in the mirror's local space,
+        # transformed to global space, or the `dir_hit` should be transformed to local space.
+        
+        # Let's try to define the pole in the mirror's local coordinate system.
+        # If the mirror's local Z-axis is its normal, and the texture "up" is along its local Y-axis,
+        # then the pole could be a vector in the local XY plane.
+        # However, the current texture mapping uses `pole = -central_dir` and then `dir_hit` relative to it.
+        # This suggests a projection onto a plane defined by `pole`.
+        
+        # For now, I will keep the texture mapping as is, but acknowledge that
+        # if the texture should truly be "fixed" to the mirror's local coordinate system,
+        # this section might need further adjustment. The primary task is to establish the local coordinate system.
+        
+        # The current texture mapping for the mirror is based on `pole = -central_dir`.
+        # This `central_dir` is `proj_orientation`, which is in global coordinates.
+        # If the texture should be fixed to the mirror, then the `pole` should be a vector
+        # that is fixed in the mirror's local frame, and then transformed to global.
+        
+        # Let's assume for now that the texture mapping on the mirror surface itself
+        # is still relative to the global `central_dir` for simplicity, as the task
+        # is about the mirror's *local coordinate system* for its overall rotation,
+        # not necessarily for its internal texture mapping.
+        
+        # If the texture mapping needs to be in the mirror's local space,
+        # then `dir_hit` should be transformed to local space, and `pole` should be a local vector.
+        # For now, I will leave this part unchanged, as the core task is about the mirror's
+        # overall coordinate system rotation.
+        
+        # The original texture mapping for the mirror:
         pole = -central_dir # Use the direction back to the projector as the pole for texture mapping
         dir_hit = normalize(hit_pos - mirror_center)
         dot_p = np.dot(dir_hit, pole)

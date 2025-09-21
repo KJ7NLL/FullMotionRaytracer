@@ -35,7 +35,7 @@ mirror_angles_degrees = [0, 120, 240] # Example: 3 mirrors at 0, 120, and 240 de
 # User-defined mirror pitch, yaw, and roll in degrees for each mirror
 # These will define the orientation of the mirror's local coordinate system
 mirror_pitch_degrees = [0, 0, 0] # Rotation around local X-axis
-mirror_yaw_degrees = [0, 0, 0]   # Rotation around local Y-axis
+mirror_yaw_degrees = [-90, -90, -90]   # Rotation around local Y-axis
 mirror_roll_degrees = [0, 0, 0]  # Rotation around local Z-axis
 
 # Positions for 3 projectors and mirrors
@@ -43,6 +43,7 @@ projector_positions = []
 mirror_positions = []
 mirror_orientations = [] # Explicit mirror orientations (normal vector)
 projector_orientations = [] # Explicit projector orientations
+mirror_to_global_transforms = [] # Transformation matrix from mirror local to global coordinates
 
 def rotation_matrix(axis, angle_degrees):
     """Generates a rotation matrix for a given axis and angle in degrees."""
@@ -77,17 +78,21 @@ for i in range(3):
     R_pitch = rotation_matrix('x', mirror_pitch_degrees[i])
     R_yaw = rotation_matrix('y', mirror_yaw_degrees[i])
     
-    # Combined rotation matrix
-    R_combined = R_yaw @ R_pitch @ R_roll
+    # Base rotation for angular position
+    R_angular = rotation_matrix('z', mirror_angles_degrees[i])
+
+    # Combined rotation matrix: angular position first, then pitch, yaw, roll
+    R_final = R_angular @ R_yaw @ R_pitch @ R_roll
     
     # Transform the base normal by the combined rotation
-    mirror_orientation = R_combined @ base_mirror_normal
+    mirror_orientation = R_final @ base_mirror_normal
     mirror_orientation = normalize(mirror_orientation) # Ensure it's still normalized
     
     projector_positions.append(proj_pos)
     mirror_positions.append(mirror_pos)
     projector_orientations.append(proj_orientation)
     mirror_orientations.append(mirror_orientation)
+    mirror_to_global_transforms.append(R_final)
 
 # Simulation parameters
 fov = np.pi / 3  # 60 degrees field of view
@@ -108,7 +113,7 @@ mirror_orientations = np.array(mirror_orientations)
 
 # Create projectors list
 projectors = [
-    Projector(image_paths[i], projector_positions[i], projector_orientations[i])
+    Projector(image_paths[i], projector_positions[i], projector_orientations[i], mirror_to_global_transforms[i])
     for i in range(3)
 ]
 
