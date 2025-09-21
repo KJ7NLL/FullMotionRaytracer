@@ -95,10 +95,10 @@ for i in range(3):
     mirror_to_global_transforms.append(R_final)
 
 # Simulation parameters
-fov = np.pi / 3  # 60 degrees field of view
+fov = np.radians(35)  # 35 degrees vertical field of view
 num_u = 1000  # Samples in u (horizontal)
 num_v = 1000  # Samples in v (vertical)
-aspect = 1.0  # Square aspect ratio
+aspect = 16.0 / 9.0  # Clamped to 16x9 aspect ratio
 
 img_height = 200  # Pixels for latitude (phi: 0 to pi)
 img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
