@@ -18,6 +18,7 @@ debug_rays = True
 # Scene globals (set in run_visualization)
 projector_positions = None
 mirror_positions = None
+mirror_orientations = None
 dome_center = None
 dome_radius = None
 mirror_radius = None
@@ -92,21 +93,19 @@ def display():
     # Draw mirrors
     glColor3f(1.0, 1.0, 1.0)
     for i in range(3):
-        proj_pos = projector_positions[i]
         mirror_center = mirror_positions[i]
-        central_dir = normalize(mirror_center - proj_pos)
-        pole = -central_dir
+        mirror_orientation = mirror_orientations[i]
         glPushMatrix()
         glTranslated(mirror_center[0], mirror_center[1], mirror_center[2])
-        # Rotate to align local z with pole
+        # Rotate to align local z with mirror_orientation
         up = np.array([0.0, 0.0, 1.0])
-        dot_up_pole = np.dot(up, pole)
-        if abs(dot_up_pole) < 0.999:
-            axis = np.cross(up, pole)
+        dot_up_orientation = np.dot(up, mirror_orientation)
+        if abs(dot_up_orientation) < 0.999:
+            axis = np.cross(up, mirror_orientation)
             axis_norm = np.linalg.norm(axis)
             if axis_norm > 1e-6:
                 axis = axis / axis_norm
-                angle = np.arccos(np.clip(dot_up_pole, -1, 1))
+                angle = np.arccos(np.clip(dot_up_orientation, -1, 1))
                 glRotatef(np.degrees(angle), axis[0], axis[1], axis[2])
         glBindTexture(GL_TEXTURE_2D, mirror_texture_ids[i])
         q = gluNewQuadric()
@@ -244,10 +243,11 @@ def display():
 
     glutSwapBuffers()
 
-def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, projectors, p_mirror_positions, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
-    global input_handler, projector_positions, mirror_positions, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
+def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, projectors, p_mirror_positions, p_mirror_orientations, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
+    global input_handler, projector_positions, mirror_positions, mirror_orientations, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
     projector_positions = [p.position for p in projectors]
     mirror_positions = p_mirror_positions
+    mirror_orientations = p_mirror_orientations
     dome_center = p_dome_center
     dome_radius = p_dome_radius
     mirror_radius = p_mirror_radius

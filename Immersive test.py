@@ -9,7 +9,7 @@ from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
 
-from raytracer import compute_projection
+from raytracer import compute_projection, normalize # Import normalize
 from visualizer import run_visualization
 from projector import Projector
 
@@ -29,16 +29,65 @@ mirror_radius = 1.0
 projector_distance = 5.0
 mirror_distance = 3.0
 
-# Positions for 3 projectors and mirrors at 120 degrees
+# User-defined mirror angles in degrees
+mirror_angles_degrees = [0, 120, 240] # Example: 3 mirrors at 0, 120, and 240 degrees
+
+# User-defined mirror pitch, yaw, and roll in degrees for each mirror
+# These will define the orientation of the mirror's local coordinate system
+mirror_pitch_degrees = [0, 0, 0] # Rotation around local X-axis
+mirror_yaw_degrees = [0, 0, 0]   # Rotation around local Y-axis
+mirror_roll_degrees = [0, 0, 0]  # Rotation around local Z-axis
+
+# Positions for 3 projectors and mirrors
 projector_positions = []
 mirror_positions = []
+mirror_orientations = [] # Explicit mirror orientations (normal vector)
+projector_orientations = [] # Explicit projector orientations
+
+def rotation_matrix(axis, angle_degrees):
+    """Generates a rotation matrix for a given axis and angle in degrees."""
+    angle_radians = np.radians(angle_degrees)
+    c = np.cos(angle_radians)
+    s = np.sin(angle_radians)
+    if axis == 'x':
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    elif axis == 'y':
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    elif axis == 'z':
+        return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    return np.identity(3)
+
 for i in range(3):
-    ang = 2 * np.pi * i / 3
+    # Convert angular position from degrees to radians
+    ang = np.radians(mirror_angles_degrees[i])
     dir_vec = np.array([np.cos(ang), np.sin(ang), 0.0])
+    
     proj_pos = projector_distance * dir_vec
     mirror_pos = mirror_distance * dir_vec
+    
+    # Projector orientation: pointing towards the mirror
+    proj_orientation = normalize(mirror_pos - proj_pos)
+    
+    # Mirror orientation: Start with a base normal (e.g., pointing towards dome center)
+    # Then apply pitch, yaw, roll rotations
+    base_mirror_normal = normalize(dome_center - mirror_pos)
+    
+    # Apply rotations in a specific order (e.g., roll, then pitch, then yaw)
+    R_roll = rotation_matrix('z', mirror_roll_degrees[i])
+    R_pitch = rotation_matrix('x', mirror_pitch_degrees[i])
+    R_yaw = rotation_matrix('y', mirror_yaw_degrees[i])
+    
+    # Combined rotation matrix
+    R_combined = R_yaw @ R_pitch @ R_roll
+    
+    # Transform the base normal by the combined rotation
+    mirror_orientation = R_combined @ base_mirror_normal
+    mirror_orientation = normalize(mirror_orientation) # Ensure it's still normalized
+    
     projector_positions.append(proj_pos)
     mirror_positions.append(mirror_pos)
+    projector_orientations.append(proj_orientation)
+    mirror_orientations.append(mirror_orientation)
 
 # Simulation parameters
 fov = np.pi / 3  # 60 degrees field of view
@@ -54,16 +103,18 @@ mirror_w = 256
 
 projector_positions = np.array(projector_positions)
 mirror_positions = np.array(mirror_positions)
+projector_orientations = np.array(projector_orientations)
+mirror_orientations = np.array(mirror_orientations)
 
 # Create projectors list
 projectors = [
-    Projector(image_paths[i], projector_positions[i], [1.0, 0.0, 0.0, 0.0])
+    Projector(image_paths[i], projector_positions[i], projector_orientations[i])
     for i in range(3)
 ]
 
 if __name__ == "__main__":
     dome_image, mirror_images = compute_projection(
-        projectors, mirror_positions, dome_center, dome_radius,
+        projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius,
         mirror_radius, fov, num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w
     )
 
@@ -82,6 +133,6 @@ if __name__ == "__main__":
 
     # Run 3D visualization
     run_visualization(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h,
-                      projectors, mirror_positions, dome_center, dome_radius,
-                      mirror_radius, fov, aspect, p_debug_rays=True)
+                      projectors, mirror_positions, mirror_orientations, dome_center, dome_radius,
+                      mirror_radius, fov, aspect, p_debug_rays=False)
 
