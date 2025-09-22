@@ -16,6 +16,7 @@ first_draw = True
 debug_rays = True
 
 # Scene globals (set in run_visualization)
+projectors_global = None # New global variable for projectors
 projector_positions = None
 mirror_positions = None
 mirror_orientations = None
@@ -144,19 +145,22 @@ def display():
     glBegin(GL_LINES)
     for i in range(3):
         proj_pos = projector_positions[i]
-        mirror_center = mirror_positions[i]
-        central_dir = normalize(mirror_center - proj_pos)
+        # Use the adjusted projector orientation as the central direction for the FOV
+        central_dir = projectors_global[i].orientation # Access the orientation from the Projector object
         u, v = get_ortho_basis(central_dir)
-        dist_to_mirror = np.linalg.norm(mirror_center - proj_pos) - mirror_radius
-        tan_half = np.tan(fov / 2)
-        wx = dist_to_mirror * tan_half * aspect
-        wy = dist_to_mirror * tan_half
-        base_center = proj_pos + dist_to_mirror * central_dir
+        v = -v
+        
+        mirror_center = mirror_positions[i]
+        dist_to_mirror_center = np.linalg.norm(mirror_center - proj_pos)
+        
+        half_width = dist_to_mirror_center * np.tan(fov / 2) * aspect
+        full_height = dist_to_mirror_center * np.tan(fov)
+        
         corners = [
-            base_center + wx * u + wy * v,
-            base_center + wx * u - wy * v,
-            base_center - wx * u - wy * v,
-            base_center - wx * u + wy * v
+            mirror_center - half_width * u, # Bottom-left
+            mirror_center + half_width * u, # Bottom-right
+            mirror_center + half_width * u + full_height * v, # Top-right
+            mirror_center - half_width * u + full_height * v  # Top-left
         ]
         # Lines from projector to corners
         for corner in corners:
@@ -181,13 +185,12 @@ def display():
         fov_rad = fov / 2
         aspect_ratio = aspect
 
-        # 5 sample points: center and inset edges for angled rays that hit
         samples = [
             (0.0, 0.0),  # Center
-            (0.5, 0.5),  # Top-right
-            (0.5, -0.5), # Bottom-right
-            (-0.5, 0.5), # Top-left
-            (-0.5, -0.5) # Bottom-left
+            (0.8, 0.8),  # Top-right
+            (0.8, -0.8), # Bottom-right
+            (-0.8, 0.8), # Top-left
+            (-0.0, -1.8) # Bottom-left
         ]
 
         glDisable(GL_TEXTURE_2D)
@@ -246,7 +249,8 @@ def display():
     glutSwapBuffers()
 
 def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, projectors, p_mirror_positions, p_mirror_orientations, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
-    global input_handler, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
+    global input_handler, projectors_global, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
+    projectors_global = projectors # Store the projectors list globally
     projector_positions = [p.position for p in projectors]
     mirror_positions = p_mirror_positions
     mirror_orientations = p_mirror_orientations
