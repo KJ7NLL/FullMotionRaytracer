@@ -177,7 +177,7 @@ def display():
     # Debug: Draw 5 ray paths from projector 3 (i=2)
     if debug_rays:
         global first_draw
-        i = 2  # Projector 3
+        i = 0  # Projector 3
         proj_pos = projector_positions[i]
         mirror_center = mirror_positions[i]
         central_dir = normalize(mirror_center - proj_pos)
@@ -232,8 +232,8 @@ def display():
                 continue
             t_d, dome_pos = dome_hit
 
-            # Draw mirror to dome (blue)
-            glColor3f(0.0, 0.0, 1.0)
+            # Draw mirror to dome (white)
+            glColor3f(1.0, 1.0, 1.0)
             glBegin(GL_LINES)
             glVertex3fv(hit_pos)
             glVertex3fv(dome_pos)

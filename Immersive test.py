@@ -38,7 +38,7 @@ mirror_angles_degrees = [0, 120, 240] # Example: 3 mirrors at 0, 120, and 240 de
 # User-defined mirror pitch, yaw, and roll in degrees for each mirror
 # These will define the orientation of the mirror's local coordinate system
 mirror_pitch_degrees = [0, 0, 0] # Rotation around local X-axis
-mirror_yaw_degrees = [0, 0, 0]   # Rotation around local Y-axis
+mirror_yaw_degrees = [-90 + np.rad2deg(fov/2), -90 + np.rad2deg(fov/2), -90 + np.rad2deg(fov/2)]   # Rotation around local Y-axis
 mirror_roll_degrees = [0, 0, 0]  # Rotation around local Z-axis
 
 # Positions for 3 projectors and mirrors
@@ -119,8 +119,15 @@ for i in range(3):
     # Base rotation for angular position
     R_angular = rotation_matrix('z', mirror_angles_degrees[i])
 
+    print(f"\n--- Mirror {i} Rotations ---")
+    print(f"R_roll (Mirror {i}):\n{R_roll}")
+    print(f"R_pitch (Mirror {i}):\n{R_pitch}")
+    print(f"R_yaw (Mirror {i}):\n{R_yaw}")
+    print(f"R_angular (Mirror {i}):\n{R_angular}")
+
     # Combined rotation matrix: angular position first, then pitch, yaw, roll
     R_final = R_angular @ R_yaw @ R_pitch @ R_roll
+    print(f"R_final (Mirror {i}):\n{R_final}")
     
     # Transform the base normal by the combined rotation
     mirror_orientation = R_final @ base_mirror_normal
