@@ -12,34 +12,12 @@ from OpenGL.GLUT import *
 from raytracer import compute_projection, normalize # Import normalize
 from visualizer import run_visualization
 from projector import Projector
-
-# Simulation parameters
-fov = np.radians(35)  # 35 degrees vertical field of view
-
-# User-configurable image paths for each projector (edit these to use separate images)
-image_paths = [
-    r'images/REDL.png', # Projector 1
-    r'images/BLUEL.png', # Projector 2
-    r'images/GREENL.png'  # Projector 3
-]
-
-
-# Scene parameters
-dome_center = np.array([0.0, 0.0, 0.0])
-dome_radius = 10.0
-
-mirror_radius = 1.0
-projector_distance = 5.0
-mirror_distance = 3.0
-
-# User-defined mirror angles in degrees
-mirror_angles_degrees = [0, 120, 240] # Example: 3 mirrors at 0, 120, and 240 degrees
-
-# User-defined mirror pitch, yaw, and roll in degrees for each mirror
-# These will define the orientation of the mirror's local coordinate system
-mirror_pitch_degrees = [0, 0, 0] # Rotation around local X-axis
-mirror_yaw_degrees = [-90 + np.rad2deg(fov/2), -90 + np.rad2deg(fov/2), -90 + np.rad2deg(fov/2)]   # Rotation around local Y-axis
-mirror_roll_degrees = [0, 0, 0]  # Rotation around local Z-axis
+from configs import (
+    fov, image_paths, dome_center, dome_radius, mirror_radius,
+    projector_distance, mirror_distance, mirror_angles_degrees,
+    mirror_pitch_degrees, mirror_yaw_degrees, mirror_roll_degrees,
+    num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w
+)
 
 # Positions for 3 projectors and mirrors
 projector_positions = []
@@ -144,19 +122,6 @@ mirror_positions = np.array(mirror_positions)
 projector_orientations = np.array(projector_orientations)
 mirror_orientations = np.array(mirror_orientations)
 
-# Simulation parameters
-fov = np.radians(35)  # 35 degrees vertical field of view
-
-# Simulation parameters (continued)
-num_u = 1000  # Samples in u (horizontal)
-num_v = 1000  # Samples in v (vertical)
-aspect = 16.0 / 9.0  # Clamped to 16x9 aspect ratio
-
-img_height = 200  # Pixels for latitude (phi: 0 to pi)
-img_width = 400   # Pixels for longitude (theta: 0 to 2pi)
-
-mirror_h = 128
-mirror_w = 256
 
 # Create projectors list
 projectors = [
