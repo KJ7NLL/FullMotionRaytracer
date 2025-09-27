@@ -5,9 +5,9 @@ fov = np.radians(35)  # 35 degrees vertical field of view
 
 # User-configurable image paths for each projector (edit these to use separate images)
 image_paths = [
-    r'images/REDL.png', # Projector 1
-    r'images/BLUEL.png', # Projector 2
-    r'images/GREENL.png'  # Projector 3
+    r'images/3projim0.png', # Projector 1
+    r'images/3projim1.png', # Projector 2
+    r'images/3projim2.png'  # Projector 3
 ]
 
 # Scene parameters

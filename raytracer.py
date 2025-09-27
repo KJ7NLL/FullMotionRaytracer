@@ -138,7 +138,7 @@ def compute_chunk(start, size):
         v_img = (1 - sv) / 2 * (img_proj_hs[i] - 1)
         iu_img = int(np.clip(u_img, 0, img_proj_ws[i] - 1))
         iv_img = int(np.clip(v_img, 0, img_proj_hs[i] - 1))
-        color = projector_images[i][iv_img, iu_img]
+        color = projector_images[i][iv_img, iu_img][:3] # Ensure color is RGB (3 channels)
         
         # Accumulate on mirror
         # To map texture to the mirror in its local coordinate system,
