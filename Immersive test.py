@@ -13,10 +13,10 @@ from raytracer import compute_projection, normalize # Import normalize
 from visualizer import run_visualization
 from projector import Projector
 from configs import (
-    fov, image_paths, dome_center, dome_radius, mirror_radius,
-    projector_distance, mirror_distance, mirror_angles_degrees,
+    projector_vert_fov, projector_image_paths, dome_center, dome_radius, mirror_radius,
+    projector_ring_radius, mirror_ring_radius, mirror_azimuth_degrees,
     mirror_pitch_degrees, mirror_yaw_degrees, mirror_roll_degrees,
-    num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w
+    projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width
 )
 
 # Positions for 3 projectors and mirrors
@@ -41,11 +41,11 @@ def rotation_matrix(axis, angle_degrees):
 
 for i in range(3):
     # Convert angular position from degrees to radians
-    ang = np.radians(mirror_angles_degrees[i])
+    ang = np.radians(mirror_azimuth_degrees[i])
     dir_vec = np.array([np.cos(ang), np.sin(ang), 0.0])
     
-    proj_pos = projector_distance * dir_vec
-    mirror_pos = mirror_distance * dir_vec
+    proj_pos = projector_ring_radius * dir_vec
+    mirror_pos = mirror_ring_radius * dir_vec
     
     # Projector orientation: pointing towards the mirror
     # Adjust orientation so the bottom of the FOV is at the mirror center
@@ -68,7 +68,7 @@ for i in range(3):
     rotation_axis = normalize(np.cross(original_proj_orientation, temp_up))
     
     # Rotate the original orientation vector downwards by half of the FOV
-    angle_radians = -fov / 2.0
+    angle_radians = -projector_vert_fov / 2.0
     
     # Create a rotation matrix for the adjustment
     c = np.cos(angle_radians)
@@ -95,7 +95,7 @@ for i in range(3):
     R_yaw = rotation_matrix('y', mirror_yaw_degrees[i])
     
     # Base rotation for angular position
-    R_angular = rotation_matrix('z', mirror_angles_degrees[i])
+    R_angular = rotation_matrix('z', mirror_azimuth_degrees[i])
 
     print(f"\n--- Mirror {i} Rotations ---")
     print(f"R_roll (Mirror {i}):\n{R_roll}")
@@ -125,14 +125,14 @@ mirror_orientations = np.array(mirror_orientations)
 
 # Create projectors list
 projectors = [
-    Projector(image_paths[i], projector_positions[i], projector_orientations[i], mirror_to_global_transforms[i])
+    Projector(projector_image_paths[i], projector_positions[i], projector_orientations[i], mirror_to_global_transforms[i])
     for i in range(3)
 ]
 
 if __name__ == "__main__":
     dome_image, mirror_images = compute_projection(
         projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius,
-        mirror_radius, fov, num_u, num_v, aspect, img_height, img_width, mirror_h, mirror_w
+        mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width
     )
 
     # Optional: Visualize projected image (uncomment to show 2D preview)
@@ -149,7 +149,7 @@ if __name__ == "__main__":
     mirror_textures = [(np.clip(m_img, 0, 1) * 255).astype(np.uint8) for m_img in mirror_images]
 
     # Run 3D visualization
-    run_visualization(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h,
+    run_visualization(dome_texture, mirror_textures, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height,
                       projectors, mirror_positions, mirror_orientations, dome_center, dome_radius,
-                      mirror_radius, fov, aspect, p_debug_rays=True)
+                      mirror_radius, projector_vert_fov, projector_image_aspect, p_debug_rays=True)
 

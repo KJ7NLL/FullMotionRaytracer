@@ -24,14 +24,14 @@ mirror_to_global_transforms = None # New: global for mirror to global transforms
 dome_center = None
 dome_radius = None
 mirror_radius = None
-fov = None
-aspect = None
-img_width = None
-img_height = None
-mirror_w = None
-mirror_h = None
+projector_vert_fov = None
+projector_image_aspect = None
+dome_img_width = None
+dome_img_height = None
+mirror_tex_width = None
+mirror_tex_height = None
 
-def init(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h):
+def init(dome_texture, mirror_textures, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height):
     global texture_id, mirror_texture_ids
     texture_id = glGenTextures(1)
     glBindTexture(GL_TEXTURE_2D, texture_id)
@@ -39,7 +39,7 @@ def init(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, img_width, img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, dome_img_width, dome_img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
 
     mirror_texture_ids = glGenTextures(3)
     for i in range(3):
@@ -49,7 +49,7 @@ def init(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, mirror_w, mirror_h, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, mirror_tex_width, mirror_tex_height, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
 
     glEnable(GL_TEXTURE_2D)
     glEnable(GL_DEPTH_TEST)
@@ -153,8 +153,8 @@ def display():
         mirror_center = mirror_positions[i]
         dist_to_mirror_center = np.linalg.norm(mirror_center - proj_pos)
         
-        half_width = dist_to_mirror_center * np.tan(fov / 2) * aspect
-        full_height = dist_to_mirror_center * np.tan(fov)
+        half_width = dist_to_mirror_center * np.tan(projector_vert_fov / 2) * projector_image_aspect
+        full_height = dist_to_mirror_center * np.tan(projector_vert_fov)
         
         corners = [
             mirror_center - half_width * u, # Bottom-left
@@ -182,8 +182,8 @@ def display():
         mirror_center = mirror_positions[i]
         central_dir = normalize(mirror_center - proj_pos)
         u, v = get_ortho_basis(central_dir)
-        fov_rad = fov / 2
-        aspect_ratio = aspect
+        fov_rad = projector_vert_fov / 2
+        aspect_ratio = projector_image_aspect
 
         samples = [
             (0.0, 0.0),  # Center
@@ -248,8 +248,8 @@ def display():
 
     glutSwapBuffers()
 
-def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, p_mirror_w, p_mirror_h, projectors, p_mirror_positions, p_mirror_orientations, p_dome_center, p_dome_radius, p_mirror_radius, p_fov, p_aspect, p_debug_rays=True):
-    global input_handler, projectors_global, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_center, dome_radius, mirror_radius, fov, aspect, img_width, img_height, mirror_w, mirror_h, first_draw, debug_rays
+def run_visualization(dome_texture, mirror_textures, p_dome_img_width, p_dome_img_height, p_mirror_tex_width, p_mirror_tex_height, projectors, p_mirror_positions, p_mirror_orientations, p_dome_center, p_dome_radius, p_mirror_radius, p_projector_vert_fov, p_projector_image_aspect, p_debug_rays=True):
+    global input_handler, projectors_global, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_center, dome_radius, mirror_radius, projector_vert_fov, projector_image_aspect, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height, first_draw, debug_rays
     projectors_global = projectors # Store the projectors list globally
     projector_positions = [p.position for p in projectors]
     mirror_positions = p_mirror_positions
@@ -258,12 +258,12 @@ def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, 
     dome_center = p_dome_center
     dome_radius = p_dome_radius
     mirror_radius = p_mirror_radius
-    fov = p_fov
-    aspect = p_aspect
-    img_width = p_img_width
-    img_height = p_img_height
-    mirror_w = p_mirror_w
-    mirror_h = p_mirror_h
+    projector_vert_fov = p_projector_vert_fov
+    projector_image_aspect = p_projector_image_aspect
+    dome_img_width = p_dome_img_width
+    dome_img_height = p_dome_img_height
+    mirror_tex_width = p_mirror_tex_width
+    mirror_tex_height = p_mirror_tex_height
     first_draw = True
     debug_rays = p_debug_rays
 
@@ -274,7 +274,7 @@ def run_visualization(dome_texture, mirror_textures, p_img_width, p_img_height, 
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
     glutInitWindowSize(1000, 800)
     glutCreateWindow(b"3D Dome Projection with PTZ Controls")
-    init(dome_texture, mirror_textures, img_width, img_height, mirror_w, mirror_h)
+    init(dome_texture, mirror_textures, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height)
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
     glutMouseFunc(input_handler.mouse)
