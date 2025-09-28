@@ -1,19 +1,14 @@
 import numpy as np
 import matplotlib.image as mpimg
 from concurrent.futures import ProcessPoolExecutor
-from models.dome import Dome # Import the Dome class
 
-def normalize(v):
-    norm = np.linalg.norm(v)
-    return v / norm if norm > 0 else v
+from models.projector import Projector
+from models.mirror import Mirror
+from models.dome import Dome
+from utils import normalize, Ray
 
 def reflect(i, n):
     return i - 2 * np.dot(i, n) * n
-
-class Ray:
-    def __init__(self, origin, direction):
-        self.origin = np.array(origin, dtype=float)
-        self.direction = normalize(np.array(direction, dtype=float))
 
 def ray_sphere_intersect(ray, center, radius):
     center = np.array(center, dtype=float)
@@ -47,80 +42,71 @@ def get_ortho_basis(central_dir):
     v = normalize(np.cross(central_dir, u))
     return u, v
 
-projector_images = None
-img_proj_hs = None
-img_proj_ws = None
-projector_positions_global = None
-projector_orientations_global = None # New: global for projector orientations
-mirror_positions_global = None
-mirror_orientations_global = None
-mirror_to_global_transforms_global = None # New: global for mirror to global transforms
-dome_global = None # Global for Dome object
-mirror_radius_global = None
-projector_vert_fov_global = None
-projector_rays_u_samples_global = None
-projector_rays_v_samples_global = None
-projector_image_aspect_global = None
-dome_img_height_global = None
-dome_img_width_global = None
-mirror_tex_height_global = None
-mirror_tex_width_global = None
+# Global variables for worker processes
+_projectors: list[Projector] = None
+_mirrors: list[Mirror] = None
+_dome: Dome = None
+_projector_rays_u_samples: int = None
+_projector_rays_v_samples: int = None
+_projector_image_aspect: float = None
+_dome_img_height: int = None
+_dome_img_width: int = None
+_mirror_tex_height: int = None
+_mirror_tex_width: int = None
 
-def load_projector_images(projectors):
-    global projector_images, img_proj_hs, img_proj_ws
-    projector_images = [p.image_data for p in projectors]
-    img_proj_hs = [p.image_height for p in projectors]
-    img_proj_ws = [p.image_width for p in projectors]
+def init_worker(projectors: list[Projector], mirrors: list[Mirror], dome: Dome,
+                projector_rays_u_samples: int, projector_rays_v_samples: int, projector_image_aspect: float,
+                dome_img_height: int, dome_img_width: int, mirror_tex_height: int, mirror_tex_width: int):
+    global _projectors, _mirrors, _dome, _projector_rays_u_samples, _projector_rays_v_samples, \
+           _projector_image_aspect, _dome_img_height, _dome_img_width, _mirror_tex_height, _mirror_tex_width
+    
+    _projectors = projectors
+    _mirrors = mirrors
+    _dome = dome
+    _projector_rays_u_samples = projector_rays_u_samples
+    _projector_rays_v_samples = projector_rays_v_samples
+    _projector_image_aspect = projector_image_aspect
+    _dome_img_height = dome_img_height
+    _dome_img_width = dome_img_width
+    _mirror_tex_height = mirror_tex_height
+    _mirror_tex_width = mirror_tex_width
 
-def init_worker(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width):
-    global projector_images, img_proj_hs, img_proj_ws, projector_positions_global, projector_orientations_global, mirror_positions_global, mirror_orientations_global, mirror_to_global_transforms_global, dome_global, mirror_radius_global, projector_vert_fov_global, projector_rays_u_samples_global, projector_rays_v_samples_global, projector_image_aspect_global, dome_img_height_global, dome_img_width_global, mirror_tex_height_global, mirror_tex_width_global
-    load_projector_images(projectors)
-    projector_positions_global = [p.position for p in projectors]
-    projector_orientations_global = projector_orientations
-    mirror_positions_global = mirror_positions
-    mirror_orientations_global = mirror_orientations
-    mirror_to_global_transforms_global = [p.mirror_to_global_transform for p in projectors]
-    dome_global = dome_obj # Store the Dome object
-    mirror_radius_global = mirror_radius
-    projector_vert_fov_global = projector_vert_fov
-    projector_rays_u_samples_global = projector_rays_u_samples
-    projector_rays_v_samples_global = projector_rays_v_samples
-    projector_image_aspect_global = projector_image_aspect
-    dome_img_height_global = dome_img_height
-    dome_img_width_global = dome_img_width
-    mirror_tex_height_global = mirror_tex_height
-    mirror_tex_width_global = mirror_tex_width
-
-def compute_chunk(start, size):
-    local_dome_hits = np.zeros((dome_img_height_global, dome_img_width_global))
-    local_dome_colors = np.zeros((dome_img_height_global, dome_img_width_global, 3))
-    local_mirror_hits = [np.zeros((mirror_tex_height_global, mirror_tex_width_global)) for _ in range(3)]
-    local_mirror_colors = [np.zeros((mirror_tex_height_global, mirror_tex_width_global, 3)) for _ in range(3)]
-    total_per_proj = projector_rays_u_samples_global * projector_rays_v_samples_global
+def compute_chunk(start: int, size: int):
+    local_dome_hits = np.zeros((_dome_img_height, _dome_img_width))
+    local_dome_colors = np.zeros((_dome_img_height, _dome_img_width, 3))
+    local_mirror_hits = [np.zeros((_mirror_tex_height, _mirror_tex_width)) for _ in range(len(_projectors))]
+    local_mirror_colors = [np.zeros((_mirror_tex_height, _mirror_tex_width, 3)) for _ in range(len(_projectors))]
+    
+    total_per_proj = _projector_rays_u_samples * _projector_rays_v_samples
+    
     for gidx in range(start, start + size):
-        i = gidx // total_per_proj
-        lidx = gidx % total_per_proj
-        iu = lidx // projector_rays_v_samples_global
-        iv = lidx % projector_rays_v_samples_global
-        su = 2 * (iu + 0.5) / projector_rays_u_samples_global - 1
-        sv = 2 * (iv + 0.5) / projector_rays_v_samples_global - 1
-        proj_pos = projector_positions_global[i]
-        proj_orientation = projector_orientations_global[i] # Get projector's orientation
-        mirror_center = mirror_positions_global[i]
-        mirror_orientation = mirror_orientations_global[i]
-        mirror_to_global_transform = mirror_to_global_transforms_global[i] # Get mirror's local to global transform
+        i = gidx // total_per_proj # Projector index
+        lidx = gidx % total_per_proj # Local ray index for this projector
+        iu = lidx // _projector_rays_v_samples
+        iv = lidx % _projector_rays_v_samples
         
-        central_dir = proj_orientation # Use projector's explicit orientation as central direction
+        projector = _projectors[i]
+        mirror = _mirrors[i]
+
+        su = 2 * (iu + 0.5) / _projector_rays_u_samples - 1
+        sv = 2 * (iv + 0.5) / _projector_rays_v_samples - 1
+        
+        proj_pos = projector.position
+        proj_orientation = projector.orientation
+        mirror_center = mirror.position
+        mirror_to_global_transform = mirror.to_global_rot
+        
+        central_dir = proj_orientation
         u, v = get_ortho_basis(central_dir)
         
-        dx = su * np.tan(projector_vert_fov_global / 2) * projector_image_aspect_global
-        dy = sv * np.tan(projector_vert_fov_global / 2)
+        dx = su * np.tan(projector.vert_fov_rad / 2) * projector.image_aspect
+        dy = sv * np.tan(projector.vert_fov_rad / 2)
         local_dir = central_dir + dx * u + dy * v
         ray_dir = normalize(local_dir)
         ray = Ray(proj_pos, ray_dir)
         
         # Intersect with mirror
-        mirror_hit = ray_sphere_intersect(ray, mirror_center, mirror_radius_global)
+        mirror_hit = ray_sphere_intersect(ray, mirror_center, mirror.radius)
         if mirror_hit is None:
             continue
         t_m, hit_pos = mirror_hit
@@ -133,73 +119,15 @@ def compute_chunk(start, size):
             continue  # Back face
         
         # Sample projector image for this ray
-        u_img = (su + 1) / 2 * (img_proj_ws[i] - 1)
-        v_img = (1 - sv) / 2 * (img_proj_hs[i] - 1)
-        iu_img = int(np.clip(u_img, 0, img_proj_ws[i] - 1))
-        iv_img = int(np.clip(v_img, 0, img_proj_hs[i] - 1))
-        color = projector_images[i][iv_img, iu_img][:3] # Ensure color is RGB (3 channels)
+        u_img = (su + 1) / 2 * (projector.image_width - 1)
+        v_img = (1 - sv) / 2 * (projector.image_height - 1)
+        iu_img = int(np.clip(u_img, 0, projector.image_width - 1))
+        iv_img = int(np.clip(v_img, 0, projector.image_height - 1))
+        color = projector.image_data[iv_img, iu_img][:3] # Ensure color is RGB (3 channels)
         
         # Accumulate on mirror
-        # To map texture to the mirror in its local coordinate system,
-        # we need to transform the hit_pos into the mirror's local space.
-        # The inverse of mirror_to_global_transform will transform from global to local.
         global_to_mirror_transform = np.linalg.inv(mirror_to_global_transform)
-        hit_pos_local = global_to_mirror_transform @ (hit_pos - mirror_center) # Translate then rotate
         
-        # Now, calculate texture coordinates based on hit_pos_local
-        # Assuming the mirror's local Z-axis is its normal, and X/Y define its surface.
-        # For a spherical mirror, we can use spherical coordinates in its local frame.
-        # The 'pole' for texture mapping should be in the mirror's local coordinate system.
-        # Let's assume the local Z-axis is the normal, and the texture pole is along the local -Z axis.
-        
-        # The original 'pole' was -central_dir. This was a global direction.
-        # We need a local pole. If the mirror's local Z is its normal, then -Z is "backwards"
-        # from the mirror's perspective.
-        
-        # For a spherical mirror, the texture mapping is typically based on the normal at the hit point.
-        # The normal 'n' is in global coordinates. We need to transform it to local coordinates
-        # to get the local normal for texture mapping.
-        n_local = global_to_mirror_transform @ n
-        
-        # The pole for texture mapping should be relative to the mirror's local orientation.
-        # If the mirror's local Z-axis is its normal, then the "pole" for texture mapping
-        # could be considered the direction *opposite* to the local normal, or a fixed local direction.
-        # For simplicity, let's assume the texture mapping is still based on the global normal,
-        # but we are now considering the mirror's local coordinate system for the texture space.
-        
-        # Re-evaluating the texture mapping for the mirror:
-        # The original texture mapping used `pole = -central_dir`. This `central_dir` is `proj_orientation`.
-        # This means the texture mapping was oriented relative to the projector's direction.
-        # If we want the texture to be fixed to the mirror's local coordinate system,
-        # then the `pole` should be a fixed direction in the mirror's local space,
-        # transformed to global space, or the `dir_hit` should be transformed to local space.
-        
-        # Let's try to define the pole in the mirror's local coordinate system.
-        # If the mirror's local Z-axis is its normal, and the texture "up" is along its local Y-axis,
-        # then the pole could be a vector in the local XY plane.
-        # However, the current texture mapping uses `pole = -central_dir` and then `dir_hit` relative to it.
-        # This suggests a projection onto a plane defined by `pole`.
-        
-        # For now, I will keep the texture mapping as is, but acknowledge that
-        # if the texture should truly be "fixed" to the mirror's local coordinate system,
-        # this section might need further adjustment. The primary task is to establish the local coordinate system.
-        
-        # The current texture mapping for the mirror is based on `pole = -central_dir`.
-        # This `central_dir` is `proj_orientation`, which is in global coordinates.
-        # If the texture should be fixed to the mirror, then the `pole` should be a vector
-        # that is fixed in the mirror's local frame, and then transformed to global.
-        
-        # Let's assume for now that the texture mapping on the mirror surface itself
-        # is still relative to the global `central_dir` for simplicity, as the task
-        # is about the mirror's *local coordinate system* for its overall rotation,
-        # not necessarily for its internal texture mapping.
-        
-        # If the texture mapping needs to be in the mirror's local space,
-        # then `dir_hit` should be transformed to local space, and `pole` should be a local vector.
-        # For now, I will leave this part unchanged, as the core task is about the mirror's
-        # overall coordinate system rotation.
-        
-        # The original texture mapping for the mirror:
         pole = -central_dir # Use the direction back to the projector as the pole for texture mapping
         dir_hit = normalize(hit_pos - mirror_center)
         dot_p = np.dot(dir_hit, pole)
@@ -210,9 +138,8 @@ def compute_chunk(start, size):
         theta = np.arctan2(np.dot(dir_hit, v_basis), np.dot(dir_hit, u_basis))
         u_tex = (theta + np.pi) / (2 * np.pi)
         v_tex = phi / np.pi
-        # Removed explicit flips: u_tex = 1 - u_tex and v_tex = 1 - v_tex
-        col_m = int(np.clip(u_tex * mirror_tex_width_global, 0, mirror_tex_width_global - 1))
-        row_m = int(np.clip(v_tex * mirror_tex_height_global, 0, mirror_tex_height_global - 1))
+        col_m = int(np.clip(u_tex * _mirror_tex_width, 0, _mirror_tex_width - 1))
+        row_m = int(np.clip(v_tex * _mirror_tex_height, 0, _mirror_tex_height - 1))
         local_mirror_colors[i][row_m, col_m] += color
         local_mirror_hits[i][row_m, col_m] += 1
         
@@ -221,7 +148,7 @@ def compute_chunk(start, size):
         new_ray = Ray(hit_pos, reflected_dir)
         
         # Intersect with dome
-        dome_hit = ray_sphere_intersect(new_ray, dome_global.center, dome_global.radius)
+        dome_hit = ray_sphere_intersect(new_ray, _dome.center, _dome.radius)
         if dome_hit is None:
             continue
         t_d, dome_pos = dome_hit
@@ -235,15 +162,18 @@ def compute_chunk(start, size):
         phi = np.arccos(np.clip(z / r, -1, 1))
         u_tex = (theta + np.pi) / (2 * np.pi)
         v_tex = phi / np.pi
-        col = int(np.clip(u_tex * dome_img_width_global, 0, dome_img_width_global - 1))
-        row = int(np.clip(v_tex * dome_img_height_global, 0, dome_img_height_global - 1))
+        col = int(np.clip(u_tex * _dome_img_width, 0, _dome_img_width - 1))
+        row = int(np.clip(v_tex * _dome_img_height, 0, _dome_img_height - 1))
 
         local_dome_colors[row, col] += color
         local_dome_hits[row, col] += 1
 
     return local_dome_hits, local_dome_colors, local_mirror_hits, local_mirror_colors
 
-def compute_projection(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width, num_workers=28):
+def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome: Dome,
+                       projector_rays_u_samples: int, projector_rays_v_samples: int, projector_image_aspect: float,
+                       dome_img_height: int, dome_img_width: int, mirror_tex_height: int, mirror_tex_width: int, num_workers=28):
+    
     total_rays = len(projectors) * projector_rays_u_samples * projector_rays_v_samples
     num_workers = num_workers
     chunk_size = total_rays // num_workers
@@ -253,7 +183,9 @@ def compute_projection(projectors, projector_orientations, mirror_positions, mir
         size = chunk_size if w < num_workers - 1 else total_rays - start
         chunks.append((start, size))
 
-    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width)) as executor:
+    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, mirrors, dome,
+                                                                                          projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect,
+                                                                                          dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
         total_dome_hits = np.zeros((int(dome_img_height), int(dome_img_width)))
         total_dome_colors = np.zeros((int(dome_img_height), int(dome_img_width), 3))

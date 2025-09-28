@@ -1,0 +1,107 @@
+import numpy as np
+from models.dome import Dome
+from models.projector import Projector
+from models.mirror import Mirror
+from raytracer import normalize # Assuming normalize is available or moved to a utility module
+
+class MirrorProj:
+    def __init__(self, dome: Dome,
+                 projector_image_path: str, projector_vert_fov_rad: float, projector_image_aspect: float, projector_ring_radius: float,
+                 mirror_radius: float, mirror_azimuth_deg: float, mirror_pitch_deg: float, mirror_yaw_deg: float, mirror_roll_deg: float, mirror_ring_radius: float):
+        
+        self.dome = dome
+        self.projector_image_path = projector_image_path
+        self.projector_vert_fov_rad = projector_vert_fov_rad
+        self.projector_image_aspect = projector_image_aspect
+        self.projector_ring_radius = projector_ring_radius
+        self.mirror_radius = mirror_radius
+        self.mirror_azimuth_deg = mirror_azimuth_deg
+        self.mirror_pitch_deg = mirror_pitch_deg
+        self.mirror_yaw_deg = mirror_yaw_deg
+        self.mirror_roll_deg = mirror_roll_deg
+        self.mirror_ring_radius = mirror_ring_radius
+
+        self.projector = None
+        self.mirror = None
+        self._calculate_poses()
+
+    def _rotation_matrix(self, axis, angle_degrees):
+        """Generates a rotation matrix for a given axis and angle in degrees."""
+        angle_radians = np.radians(angle_degrees)
+        c = np.cos(angle_radians)
+        s = np.sin(angle_radians)
+        if axis == 'x':
+            return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+        elif axis == 'y':
+            return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+        elif axis == 'z':
+            return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+        return np.identity(3)
+
+    def _calculate_poses(self):
+        # Azimuth direction vector
+        ang = np.radians(self.mirror_azimuth_deg)
+        dir_vec = np.array([np.cos(ang), np.sin(ang), 0.0])
+
+        # Positions
+        mirror_pos = self.mirror_ring_radius * dir_vec
+        proj_pos = self.projector_ring_radius * dir_vec
+
+        # --- Mirror Pose Calculation ---
+        # Base mirror normal: pointing towards the dome center
+        base_mirror_normal = normalize(self.dome.center - mirror_pos)
+
+        # Apply rotations in a specific order (e.g., roll, then pitch, then yaw)
+        R_roll = self._rotation_matrix('z', self.mirror_roll_deg)
+        R_pitch = self._rotation_matrix('x', self.mirror_pitch_deg)
+        R_yaw = self._rotation_matrix('y', self.mirror_yaw_deg)
+        
+        # Base rotation for angular position (azimuth)
+        R_angular = self._rotation_matrix('z', self.mirror_azimuth_deg)
+
+        # Combined rotation matrix: angular position first, then pitch, yaw, roll
+        R_final = R_angular @ R_yaw @ R_pitch @ R_roll
+        
+        # Transform the base normal by the combined rotation
+        mirror_normal = normalize(R_final @ base_mirror_normal)
+
+        self.mirror = Mirror(
+            radius=self.mirror_radius,
+            position=mirror_pos,
+            normal=mirror_normal,
+            to_global_rot=R_final
+        )
+
+        # --- Projector Pose Calculation ---
+        # Projector orientation: pointing towards the mirror
+        original_proj_orientation = normalize(mirror_pos - proj_pos)
+        
+        # Calculate the 'up' vector for the projector's local space.
+        temp_up = np.array([0.0, 0.0, 1.0])
+        if np.abs(np.dot(original_proj_orientation, temp_up)) > 0.9: # If nearly collinear
+            temp_up = np.array([0.0, 1.0, 0.0])
+
+        # The rotation axis is perpendicular to both the original orientation and the 'up' direction.
+        rotation_axis = normalize(np.cross(original_proj_orientation, temp_up))
+        
+        # Rotate the original orientation vector downwards by half of the FOV
+        angle_radians = -self.projector_vert_fov_rad / 2.0
+        
+        # Rodrigues' rotation formula
+        K = np.array([
+            [0, -rotation_axis[2], rotation_axis[1]],
+            [rotation_axis[2], 0, -rotation_axis[0]],
+            [-rotation_axis[1], rotation_axis[0], 0]
+        ])
+        
+        R_adjust = np.identity(3) + np.sin(angle_radians) * K + (1 - np.cos(angle_radians)) * np.dot(K, K)
+        
+        proj_orientation = normalize(R_adjust @ original_proj_orientation)
+
+        self.projector = Projector(
+            image_path=self.projector_image_path,
+            vert_fov_rad=self.projector_vert_fov_rad,
+            image_aspect=self.projector_image_aspect,
+            position=proj_pos,
+            orientation=proj_orientation
+        )
