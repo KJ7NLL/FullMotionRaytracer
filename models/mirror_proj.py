@@ -2,7 +2,8 @@ import numpy as np
 from models.dome import Dome
 from models.projector import Projector
 from models.mirror import Mirror
-from raytracer import normalize # Assuming normalize is available or moved to a utility module
+from utils import normalize
+from utils import rotation_matrix
 
 class MirrorProj:
     def __init__(self, dome: Dome,
@@ -25,19 +26,6 @@ class MirrorProj:
         self.mirror = None
         self._calculate_poses()
 
-    def _rotation_matrix(self, axis, angle_degrees):
-        """Generates a rotation matrix for a given axis and angle in degrees."""
-        angle_radians = np.radians(angle_degrees)
-        c = np.cos(angle_radians)
-        s = np.sin(angle_radians)
-        if axis == 'x':
-            return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-        elif axis == 'y':
-            return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-        elif axis == 'z':
-            return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-        return np.identity(3)
-
     def _calculate_poses(self):
         # Azimuth direction vector
         ang = np.radians(self.mirror_azimuth_deg)
@@ -52,12 +40,12 @@ class MirrorProj:
         base_mirror_normal = normalize(self.dome.center - mirror_pos)
 
         # Apply rotations in a specific order (e.g., roll, then pitch, then yaw)
-        R_roll = self._rotation_matrix('z', self.mirror_roll_deg)
-        R_pitch = self._rotation_matrix('x', self.mirror_pitch_deg)
-        R_yaw = self._rotation_matrix('y', self.mirror_yaw_deg)
+        R_roll = rotation_matrix('z', self.mirror_roll_deg)
+        R_pitch = rotation_matrix('x', self.mirror_pitch_deg)
+        R_yaw = rotation_matrix('y', self.mirror_yaw_deg)
         
         # Base rotation for angular position (azimuth)
-        R_angular = self._rotation_matrix('z', self.mirror_azimuth_deg)
+        R_angular = rotation_matrix('z', self.mirror_azimuth_deg)
 
         # Combined rotation matrix: angular position first, then pitch, yaw, roll
         R_final = R_angular @ R_yaw @ R_pitch @ R_roll

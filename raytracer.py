@@ -6,6 +6,7 @@ from models.projector import Projector
 from models.mirror import Mirror
 from models.dome import Dome
 from utils import normalize, Ray
+from configs import global_config # Import global_config
 
 def reflect(i, n):
     return i - 2 * np.dot(i, n) * n
@@ -46,50 +47,32 @@ def get_ortho_basis(central_dir):
 _projectors: list[Projector] = None
 _mirrors: list[Mirror] = None
 _dome: Dome = None
-_projector_rays_u_samples: int = None
-_projector_rays_v_samples: int = None
-_projector_image_aspect: float = None
-_dome_img_height: int = None
-_dome_img_width: int = None
-_mirror_tex_height: int = None
-_mirror_tex_width: int = None
 
-def init_worker(projectors: list[Projector], mirrors: list[Mirror], dome: Dome,
-                projector_rays_u_samples: int, projector_rays_v_samples: int, projector_image_aspect: float,
-                dome_img_height: int, dome_img_width: int, mirror_tex_height: int, mirror_tex_width: int):
-    global _projectors, _mirrors, _dome, _projector_rays_u_samples, _projector_rays_v_samples, \
-           _projector_image_aspect, _dome_img_height, _dome_img_width, _mirror_tex_height, _mirror_tex_width
-    
+def init_worker(projectors: list[Projector], mirrors: list[Mirror], dome: Dome):
+    global _projectors, _mirrors, _dome
     _projectors = projectors
     _mirrors = mirrors
     _dome = dome
-    _projector_rays_u_samples = projector_rays_u_samples
-    _projector_rays_v_samples = projector_rays_v_samples
-    _projector_image_aspect = projector_image_aspect
-    _dome_img_height = dome_img_height
-    _dome_img_width = dome_img_width
-    _mirror_tex_height = mirror_tex_height
-    _mirror_tex_width = mirror_tex_width
 
 def compute_chunk(start: int, size: int):
-    local_dome_hits = np.zeros((_dome_img_height, _dome_img_width))
-    local_dome_colors = np.zeros((_dome_img_height, _dome_img_width, 3))
-    local_mirror_hits = [np.zeros((_mirror_tex_height, _mirror_tex_width)) for _ in range(len(_projectors))]
-    local_mirror_colors = [np.zeros((_mirror_tex_height, _mirror_tex_width, 3)) for _ in range(len(_projectors))]
+    local_dome_hits = np.zeros((global_config.dome_img_height, global_config.dome_img_width))
+    local_dome_colors = np.zeros((global_config.dome_img_height, global_config.dome_img_width, 3))
+    local_mirror_hits = [np.zeros((global_config.mirror_tex_height, global_config.mirror_tex_width)) for _ in range(len(_projectors))]
+    local_mirror_colors = [np.zeros((global_config.mirror_tex_height, global_config.mirror_tex_width, 3)) for _ in range(len(_projectors))]
     
-    total_per_proj = _projector_rays_u_samples * _projector_rays_v_samples
+    total_per_proj = global_config.projector_rays_u_samples * global_config.projector_rays_v_samples
     
     for gidx in range(start, start + size):
         i = gidx // total_per_proj # Projector index
         lidx = gidx % total_per_proj # Local ray index for this projector
-        iu = lidx // _projector_rays_v_samples
-        iv = lidx % _projector_rays_v_samples
+        iu = lidx // global_config.projector_rays_v_samples
+        iv = lidx % global_config.projector_rays_v_samples
         
         projector = _projectors[i]
         mirror = _mirrors[i]
 
-        su = 2 * (iu + 0.5) / _projector_rays_u_samples - 1
-        sv = 2 * (iv + 0.5) / _projector_rays_v_samples - 1
+        su = 2 * (iu + 0.5) / global_config.projector_rays_u_samples - 1
+        sv = 2 * (iv + 0.5) / global_config.projector_rays_v_samples - 1
         
         proj_pos = projector.position
         proj_orientation = projector.orientation
@@ -138,8 +121,8 @@ def compute_chunk(start: int, size: int):
         theta = np.arctan2(np.dot(dir_hit, v_basis), np.dot(dir_hit, u_basis))
         u_tex = (theta + np.pi) / (2 * np.pi)
         v_tex = phi / np.pi
-        col_m = int(np.clip(u_tex * _mirror_tex_width, 0, _mirror_tex_width - 1))
-        row_m = int(np.clip(v_tex * _mirror_tex_height, 0, _mirror_tex_height - 1))
+        col_m = int(np.clip(u_tex * global_config.mirror_tex_width, 0, global_config.mirror_tex_width - 1))
+        row_m = int(np.clip(v_tex * global_config.mirror_tex_height, 0, global_config.mirror_tex_height - 1))
         local_mirror_colors[i][row_m, col_m] += color
         local_mirror_hits[i][row_m, col_m] += 1
         
@@ -162,19 +145,17 @@ def compute_chunk(start: int, size: int):
         phi = np.arccos(np.clip(z / r, -1, 1))
         u_tex = (theta + np.pi) / (2 * np.pi)
         v_tex = phi / np.pi
-        col = int(np.clip(u_tex * _dome_img_width, 0, _dome_img_width - 1))
-        row = int(np.clip(v_tex * _dome_img_height, 0, _dome_img_height - 1))
+        col = int(np.clip(u_tex * global_config.dome_img_width, 0, global_config.dome_img_width - 1))
+        row = int(np.clip(v_tex * global_config.dome_img_height, 0, global_config.dome_img_height - 1))
 
         local_dome_colors[row, col] += color
         local_dome_hits[row, col] += 1
 
     return local_dome_hits, local_dome_colors, local_mirror_hits, local_mirror_colors
 
-def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome: Dome,
-                       projector_rays_u_samples: int, projector_rays_v_samples: int, projector_image_aspect: float,
-                       dome_img_height: int, dome_img_width: int, mirror_tex_height: int, mirror_tex_width: int, num_workers=28):
+def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome: Dome, num_workers=28):
     
-    total_rays = len(projectors) * projector_rays_u_samples * projector_rays_v_samples
+    total_rays = len(projectors) * global_config.projector_rays_u_samples * global_config.projector_rays_v_samples
     num_workers = num_workers
     chunk_size = total_rays // num_workers
     chunks = []
@@ -183,15 +164,13 @@ def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome:
         size = chunk_size if w < num_workers - 1 else total_rays - start
         chunks.append((start, size))
 
-    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, mirrors, dome,
-                                                                                          projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect,
-                                                                                          dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width)) as executor:
+    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, mirrors, dome)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
-        total_dome_hits = np.zeros((int(dome_img_height), int(dome_img_width)))
-        total_dome_colors = np.zeros((int(dome_img_height), int(dome_img_width), 3))
+        total_dome_hits = np.zeros((int(global_config.dome_img_height), int(global_config.dome_img_width)))
+        total_dome_colors = np.zeros((int(global_config.dome_img_height), int(global_config.dome_img_width), 3))
         num_projectors = len(projectors)
-        total_mirror_hits = [np.zeros((int(mirror_tex_height), int(mirror_tex_width))) for _ in range(num_projectors)]
-        total_mirror_colors = [np.zeros((int(mirror_tex_height), int(mirror_tex_width), 3)) for _ in range(num_projectors)]
+        total_mirror_hits = [np.zeros((int(global_config.mirror_tex_height), int(global_config.mirror_tex_width))) for _ in range(num_projectors)]
+        total_mirror_colors = [np.zeros((int(global_config.mirror_tex_height), int(global_config.mirror_tex_width), 3)) for _ in range(num_projectors)]
         for future in futures:
             d_hits, d_cols, m_hits, m_cols = future.result()
             total_dome_hits += d_hits
@@ -201,7 +180,7 @@ def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome:
                 total_mirror_colors[j] += m_cols[j]
 
     # Compute dome image
-    dome_image = np.zeros((int(dome_img_height), int(dome_img_width), 3))
+    dome_image = np.zeros((int(global_config.dome_img_height), int(global_config.dome_img_width), 3))
     mask = total_dome_hits > 0
     dome_image[mask] = total_dome_colors[mask] / total_dome_hits[mask][:, np.newaxis]
 
@@ -209,7 +188,7 @@ def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome:
     mirror_images = []
     for j in range(num_projectors):
         m_mask = total_mirror_hits[j] > 0
-        m_image = np.zeros((int(mirror_tex_height), int(mirror_tex_width), 3))
+        m_image = np.zeros((int(global_config.mirror_tex_height), int(global_config.mirror_tex_width), 3))
         m_image[m_mask] = total_mirror_colors[j][m_mask] / total_mirror_hits[j][m_mask][:, np.newaxis]
         mirror_images.append(m_image)
 

@@ -11,6 +11,7 @@ from input_handler import InputHandler
 from models.projector import Projector
 from models.mirror import Mirror
 from models.dome import Dome
+from configs import global_config # Import global_config
 
 # Module globals for rendering
 texture_id = 0
@@ -22,13 +23,9 @@ debug_rays = True
 _projectors: list[Projector] = None
 _mirrors: list[Mirror] = None
 _dome: Dome = None
-_dome_img_width: int = None
-_dome_img_height: int = None
-_mirror_tex_width: int = None
-_mirror_tex_height: int = None
 
 
-def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], dome_img_width: int, dome_img_height: int, mirror_tex_width: int, mirror_tex_height: int):
+def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
     global texture_id, mirror_texture_ids
     texture_id = glGenTextures(1)
     glBindTexture(GL_TEXTURE_2D, texture_id)
@@ -36,7 +33,7 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], dome_img_w
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, dome_img_width, dome_img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, global_config.dome_img_width, global_config.dome_img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
 
     mirror_texture_ids = glGenTextures(len(_projectors)) # Use actual number of projectors
     for i in range(len(_projectors)): # Iterate based on number of projectors
@@ -46,7 +43,7 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], dome_img_w
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, mirror_tex_width, mirror_tex_height, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, global_config.mirror_tex_width, global_config.mirror_tex_height, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
 
     glEnable(GL_TEXTURE_2D)
     glEnable(GL_DEPTH_TEST)
@@ -60,7 +57,7 @@ def reshape(width: int, height: int):
     glViewport(0, 0, width, height)
     glMatrixMode(GL_PROJECTION)
     glLoadIdentity()
-    gluPerspective(60.0, float(width)/float(height), 0.1, 100.0)
+    gluPerspective(global_config.sampling['camera_fov_deg'], float(width)/float(height), global_config.sampling['camera_near'], global_config.sampling['camera_far'])
     glMatrixMode(GL_MODELVIEW)
 
 def display():
@@ -110,7 +107,7 @@ def display():
     glDisable(GL_TEXTURE_2D)
     # Draw projectors
     glColor3f(0.0, 0.0, 1.0)
-    glPointSize(8.0)
+    glPointSize(global_config.sampling['projector_marker_size'])
     glBegin(GL_POINTS)
     for projector in _projectors: # Iterate over Projector objects
         glVertex3fv(projector.position) # Access position from Projector object
@@ -121,7 +118,7 @@ def display():
     font = GLUT_BITMAP_8_BY_13
     glDisable(GL_DEPTH_TEST)
     for i, projector in enumerate(_projectors): # Iterate over Projector objects
-        label_pos = projector.position + np.array([0.0, 0.0, 0.5])
+        label_pos = projector.position + np.array([0.0, 0.0, global_config.sampling['projector_label_offset_z']])
         glRasterPos3fv(label_pos)
         label = str(i + 1).encode('ascii')
         glutBitmapString(font, label)
@@ -130,7 +127,7 @@ def display():
     # Draw FOV as wireframe lines
     glDisable(GL_BLEND)
     glColor3f(1.0, 1.0, 1.0)
-    glLineWidth(2.0)
+    glLineWidth(global_config.sampling['fov_line_width'])
     glBegin(GL_LINES)
     for i, projector in enumerate(_projectors): # Iterate over Projector objects
         proj_pos = projector.position
@@ -166,7 +163,7 @@ def display():
     # Debug: Draw 5 ray paths from projector 3 (i=2)
     if debug_rays:
         global first_draw
-        i = 0  # Projector 1 for debug rays
+        i = global_config.sampling['debug_ray_projector_idx']
         projector = _projectors[i]
         mirror = _mirrors[i]
 
@@ -177,17 +174,11 @@ def display():
         fov_rad = projector.vert_fov_rad / 2 # Access from Projector object
         aspect_ratio = projector.image_aspect # Access from Projector object
 
-        samples = [
-            (0.0, 0.0),  # Center
-            (0.8, 0.8),  # Top-right
-            (0.8, -0.8), # Bottom-right
-            (-0.8, 0.8), # Top-left
-            (-0.0, -1.8) # Bottom-left
-        ]
+        samples = global_config.sampling['debug_ray_samples']
 
         glDisable(GL_TEXTURE_2D)
         glDisable(GL_BLEND)
-        glLineWidth(3.0)
+        glLineWidth(global_config.sampling['debug_ray_line_width'])
 
         for su, sv in samples:
             dx = su * np.tan(fov_rad) * aspect_ratio
@@ -240,32 +231,24 @@ def display():
 
     glutSwapBuffers()
 
-def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray],
-                      dome_img_width: int, dome_img_height: int, mirror_tex_width: int, mirror_tex_height: int,
-                      projectors: list[Projector], mirrors: list[Mirror], dome: Dome,
-                      debug_rays: bool = True):
+def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], debug_rays: bool = True):
     
-    global input_handler, _projectors, _mirrors, _dome, _dome_img_width, _dome_img_height, \
-           _mirror_tex_width, _mirror_tex_height, first_draw
+    global input_handler, _projectors, _mirrors, _dome, first_draw
     
-    _projectors = projectors
-    _mirrors = mirrors
-    _dome = dome
-    _dome_img_width = dome_img_width
-    _dome_img_height = dome_img_height
-    _mirror_tex_width = mirror_tex_width
-    _mirror_tex_height = mirror_tex_height
+    _projectors = global_config.projectors
+    _mirrors = global_config.mirrors
+    _dome = global_config.dome
     first_draw = True
     debug_rays = debug_rays
 
     input_handler = InputHandler(_dome.radius) # Pass dome radius to InputHandler
-    input_handler.camera_radius = _dome.radius * 0.8 # Use dome radius for camera initialization
+    input_handler.camera_radius = _dome.radius * global_config.sampling['camera_radius_scale'] # Use dome radius for camera initialization
 
     glutInit(sys.argv)
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
-    glutInitWindowSize(1000, 800)
+    glutInitWindowSize(global_config.sampling['window_size_w'], global_config.sampling['window_size_h'])
     glutCreateWindow(b"3D Dome Projection with PTZ Controls")
-    init(dome_texture, mirror_textures, _dome_img_width, _dome_img_height, _mirror_tex_width, _mirror_tex_height)
+    init(dome_texture, mirror_textures)
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
     glutMouseFunc(input_handler.mouse)
