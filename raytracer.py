@@ -1,5 +1,4 @@
 import numpy as np
-import matplotlib.image as mpimg
 from concurrent.futures import ProcessPoolExecutor
 
 from models.projector import Projector
@@ -77,7 +76,6 @@ def compute_chunk(start: int, size: int):
         proj_pos = projector.position
         proj_orientation = projector.orientation
         mirror_center = mirror.position
-        mirror_to_global_transform = mirror.to_global_rot
         
         central_dir = proj_orientation
         u, v = get_ortho_basis(central_dir)
@@ -109,8 +107,6 @@ def compute_chunk(start: int, size: int):
         color = projector.image_data[iv_img, iu_img][:3] # Ensure color is RGB (3 channels)
         
         # Accumulate on mirror
-        global_to_mirror_transform = np.linalg.inv(mirror_to_global_transform)
-        
         pole = -central_dir # Use the direction back to the projector as the pole for texture mapping
         dir_hit = normalize(hit_pos - mirror_center)
         dot_p = np.dot(dir_hit, pole)

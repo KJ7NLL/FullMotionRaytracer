@@ -1,10 +1,7 @@
 import yaml
 import numpy as np
 from models.dome import Dome
-from models.mirror import Mirror
-from models.projector import Projector
 from models.mirror_proj import MirrorProj
-from utils import rotation_matrix # Import rotation_matrix for yaw calculation
 
 class Config:
     def __init__(self, config_path='config.yaml'):

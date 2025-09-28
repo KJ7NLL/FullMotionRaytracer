@@ -1,10 +1,6 @@
 import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.image as mpimg
 
-from concurrent.futures import ProcessPoolExecutor
 
-import sys
 from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
@@ -12,10 +8,8 @@ from OpenGL.GLUT import *
 from raytracer import compute_projection
 from visualizer import run_visualization
 from configs import global_config # Import global_config
-from models.dome import Dome
 from models.projector import Projector
 from models.mirror import Mirror
-from models.mirror_proj import MirrorProj
 
 if __name__ == "__main__":
     dome = global_config.dome
