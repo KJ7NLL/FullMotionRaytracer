@@ -12,11 +12,13 @@ from OpenGL.GLUT import *
 from raytracer import compute_projection, normalize # Import normalize
 from visualizer import run_visualization
 from projector import Projector
+from models.dome import Dome # Import the Dome class
 from configs import (
-    projector_vert_fov, projector_image_paths, dome_center, dome_radius, mirror_radius,
+    projector_vert_fov, projector_image_paths, mirror_radius,
     projector_ring_radius, mirror_ring_radius, mirror_azimuth_degrees,
     mirror_pitch_degrees, mirror_yaw_degrees, mirror_roll_degrees,
-    projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width
+    projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width,
+    dome_center, dome_radius # Keep these for Dome instantiation
 )
 
 # Positions for 3 projectors and mirrors
@@ -85,9 +87,12 @@ for i in range(3):
     
     proj_orientation = normalize(R_adjust @ original_proj_orientation)
     
+    # Instantiate Dome object
+    dome_obj = Dome(center=dome_center, radius=dome_radius)
+
     # Mirror orientation: Start with a base normal (e.g., pointing towards dome center)
     # Then apply pitch, yaw, roll rotations
-    base_mirror_normal = normalize(dome_center - mirror_pos)
+    base_mirror_normal = normalize(dome_obj.center - mirror_pos)
     
     # Apply rotations in a specific order (e.g., roll, then pitch, then yaw)
     R_roll = rotation_matrix('z', mirror_roll_degrees[i])
@@ -131,7 +136,7 @@ projectors = [
 
 if __name__ == "__main__":
     dome_image, mirror_images = compute_projection(
-        projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius,
+        projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj,
         mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width
     )
 
@@ -150,6 +155,6 @@ if __name__ == "__main__":
 
     # Run 3D visualization
     run_visualization(dome_texture, mirror_textures, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height,
-                      projectors, mirror_positions, mirror_orientations, dome_center, dome_radius,
+                      projectors, mirror_positions, mirror_orientations, dome_obj,
                       mirror_radius, projector_vert_fov, projector_image_aspect, p_debug_rays=True)
 

@@ -6,8 +6,8 @@ from OpenGL.GLUT import *
 from OpenGL.GLUT import GLUT_BITMAP_8_BY_13
 
 from raytracer import normalize, reflect, Ray, ray_sphere_intersect, get_ortho_basis
-
 from input_handler import InputHandler
+from models.dome import Dome # Import the Dome class
 
 # Module globals for rendering
 texture_id = 0
@@ -21,8 +21,7 @@ projector_positions = None
 mirror_positions = None
 mirror_orientations = None
 mirror_to_global_transforms = None # New: global for mirror to global transforms
-dome_center = None
-dome_radius = None
+dome_global = None # Global for Dome object
 mirror_radius = None
 projector_vert_fov = None
 projector_image_aspect = None
@@ -88,7 +87,7 @@ def display():
     glEnable(GL_CLIP_PLANE0)
     plane = (GLdouble * 4)(0.0, 0.0, 1.0, 0.0)
     glClipPlane(GL_CLIP_PLANE0, plane)
-    gluSphere(q, dome_radius, 64, 32)
+    gluSphere(q, dome_global.radius, 64, 32)
     glDisable(GL_CLIP_PLANE0)
 
     gluDeleteQuadric(q)
@@ -227,7 +226,7 @@ def display():
             # Reflect to dome
             reflected_dir = reflect(ray.direction, n)
             new_ray = Ray(hit_pos, reflected_dir)
-            dome_hit = ray_sphere_intersect(new_ray, dome_center, dome_radius)
+            dome_hit = ray_sphere_intersect(new_ray, dome_global.center, dome_global.radius)
             if dome_hit is None:
                 continue
             t_d, dome_pos = dome_hit
@@ -248,15 +247,14 @@ def display():
 
     glutSwapBuffers()
 
-def run_visualization(dome_texture, mirror_textures, p_dome_img_width, p_dome_img_height, p_mirror_tex_width, p_mirror_tex_height, projectors, p_mirror_positions, p_mirror_orientations, p_dome_center, p_dome_radius, p_mirror_radius, p_projector_vert_fov, p_projector_image_aspect, p_debug_rays=True):
-    global input_handler, projectors_global, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_center, dome_radius, mirror_radius, projector_vert_fov, projector_image_aspect, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height, first_draw, debug_rays
+def run_visualization(dome_texture, mirror_textures, p_dome_img_width, p_dome_img_height, p_mirror_tex_width, p_mirror_tex_height, projectors, p_mirror_positions, p_mirror_orientations, dome_obj, p_mirror_radius, p_projector_vert_fov, p_projector_image_aspect, p_debug_rays=True):
+    global input_handler, projectors_global, projector_positions, mirror_positions, mirror_orientations, mirror_to_global_transforms, dome_global, mirror_radius, projector_vert_fov, projector_image_aspect, dome_img_width, dome_img_height, mirror_tex_width, mirror_tex_height, first_draw, debug_rays
     projectors_global = projectors # Store the projectors list globally
     projector_positions = [p.position for p in projectors]
     mirror_positions = p_mirror_positions
     mirror_orientations = p_mirror_orientations
     mirror_to_global_transforms = [p.mirror_to_global_transform for p in projectors]
-    dome_center = p_dome_center
-    dome_radius = p_dome_radius
+    dome_global = dome_obj # Store the Dome object globally
     mirror_radius = p_mirror_radius
     projector_vert_fov = p_projector_vert_fov
     projector_image_aspect = p_projector_image_aspect
@@ -267,8 +265,8 @@ def run_visualization(dome_texture, mirror_textures, p_dome_img_width, p_dome_im
     first_draw = True
     debug_rays = p_debug_rays
 
-    input_handler = InputHandler(dome_radius)
-    input_handler.camera_radius = p_dome_radius * 0.8
+    input_handler = InputHandler(dome_global.radius)
+    input_handler.camera_radius = dome_global.radius * 0.8
 
     glutInit(sys.argv)
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)

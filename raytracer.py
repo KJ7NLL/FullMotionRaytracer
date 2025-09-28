@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.image as mpimg
 from concurrent.futures import ProcessPoolExecutor
+from models.dome import Dome # Import the Dome class
 
 def normalize(v):
     norm = np.linalg.norm(v)
@@ -54,8 +55,7 @@ projector_orientations_global = None # New: global for projector orientations
 mirror_positions_global = None
 mirror_orientations_global = None
 mirror_to_global_transforms_global = None # New: global for mirror to global transforms
-dome_center_global = None
-dome_radius_global = None
+dome_global = None # Global for Dome object
 mirror_radius_global = None
 projector_vert_fov_global = None
 projector_rays_u_samples_global = None
@@ -72,16 +72,15 @@ def load_projector_images(projectors):
     img_proj_hs = [p.image_height for p in projectors]
     img_proj_ws = [p.image_width for p in projectors]
 
-def init_worker(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width):
-    global projector_images, img_proj_hs, img_proj_ws, projector_positions_global, projector_orientations_global, mirror_positions_global, mirror_orientations_global, mirror_to_global_transforms_global, dome_center_global, dome_radius_global, mirror_radius_global, projector_vert_fov_global, projector_rays_u_samples_global, projector_rays_v_samples_global, projector_image_aspect_global, dome_img_height_global, dome_img_width_global, mirror_tex_height_global, mirror_tex_width_global
+def init_worker(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width):
+    global projector_images, img_proj_hs, img_proj_ws, projector_positions_global, projector_orientations_global, mirror_positions_global, mirror_orientations_global, mirror_to_global_transforms_global, dome_global, mirror_radius_global, projector_vert_fov_global, projector_rays_u_samples_global, projector_rays_v_samples_global, projector_image_aspect_global, dome_img_height_global, dome_img_width_global, mirror_tex_height_global, mirror_tex_width_global
     load_projector_images(projectors)
     projector_positions_global = [p.position for p in projectors]
     projector_orientations_global = projector_orientations
     mirror_positions_global = mirror_positions
     mirror_orientations_global = mirror_orientations
     mirror_to_global_transforms_global = [p.mirror_to_global_transform for p in projectors]
-    dome_center_global = dome_center
-    dome_radius_global = dome_radius
+    dome_global = dome_obj # Store the Dome object
     mirror_radius_global = mirror_radius
     projector_vert_fov_global = projector_vert_fov
     projector_rays_u_samples_global = projector_rays_u_samples
@@ -222,7 +221,7 @@ def compute_chunk(start, size):
         new_ray = Ray(hit_pos, reflected_dir)
         
         # Intersect with dome
-        dome_hit = ray_sphere_intersect(new_ray, dome_center_global, dome_radius_global)
+        dome_hit = ray_sphere_intersect(new_ray, dome_global.center, dome_global.radius)
         if dome_hit is None:
             continue
         t_d, dome_pos = dome_hit
@@ -244,7 +243,7 @@ def compute_chunk(start, size):
 
     return local_dome_hits, local_dome_colors, local_mirror_hits, local_mirror_colors
 
-def compute_projection(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width, num_workers=28):
+def compute_projection(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width, num_workers=28):
     total_rays = len(projectors) * projector_rays_u_samples * projector_rays_v_samples
     num_workers = num_workers
     chunk_size = total_rays // num_workers
@@ -254,7 +253,7 @@ def compute_projection(projectors, projector_orientations, mirror_positions, mir
         size = chunk_size if w < num_workers - 1 else total_rays - start
         chunks.append((start, size))
 
-    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_center, dome_radius, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width)) as executor:
+    with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, projector_orientations, mirror_positions, mirror_orientations, dome_obj, mirror_radius, projector_vert_fov, projector_rays_u_samples, projector_rays_v_samples, projector_image_aspect, dome_img_height, dome_img_width, mirror_tex_height, mirror_tex_width)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
         total_dome_hits = np.zeros((int(dome_img_height), int(dome_img_width)))
         total_dome_colors = np.zeros((int(dome_img_height), int(dome_img_width), 3))
