@@ -20,8 +20,8 @@ from models.mirror_proj import MirrorProj
 if __name__ == "__main__":
     dome = global_config.dome
 
-    projectors: list[Projector] = global_config.projectors
-    mirrors: list[Mirror] = global_config.mirrors
+    projectors: list[Projector] = [mp.projector for mp in global_config.mirror_projs]
+    mirrors: list[Mirror] = [mp.mirror for mp in global_config.mirror_projs]
 
     dome_image, mirror_images = compute_projection(
         projectors,

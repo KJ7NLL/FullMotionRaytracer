@@ -33,7 +33,7 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, global_config.dome_img_width, global_config.dome_img_height, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, int(global_config.sampling['dome_img_width']), int(global_config.sampling['dome_img_height']), 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
 
     mirror_texture_ids = glGenTextures(len(_projectors)) # Use actual number of projectors
     for i in range(len(_projectors)): # Iterate based on number of projectors
@@ -43,7 +43,7 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, global_config.mirror_tex_width, global_config.mirror_tex_height, 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, int(global_config.sampling['mirror_tex_width']), int(global_config.sampling['mirror_tex_height']), 0, GL_RGB, GL_UNSIGNED_BYTE, mirror_textures[i])
 
     glEnable(GL_TEXTURE_2D)
     glEnable(GL_DEPTH_TEST)
@@ -235,8 +235,8 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     
     global input_handler, _projectors, _mirrors, _dome, first_draw
     
-    _projectors = global_config.projectors
-    _mirrors = global_config.mirrors
+    _projectors = [mp.projector for mp in global_config.mirror_projs]
+    _mirrors = [mp.mirror for mp in global_config.mirror_projs]
     _dome = global_config.dome
     first_draw = True
     debug_rays = debug_rays

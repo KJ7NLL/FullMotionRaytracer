@@ -45,69 +45,20 @@ class Config:
             mirror_projs_list.append(mirror_proj_instance)
         return mirror_projs_list
 
-    @property
-    def projectors(self):
-        return [mp.projector for mp in self.mirror_projs]
 
-    @property
-    def mirrors(self):
-        return [mp.mirror for mp in self.mirror_projs]
 
-    @property
-    def projector_orientations(self):
-        return np.array([p.orientation for p in self.projectors])
 
-    @property
-    def mirror_positions(self):
-        return np.array([m.position for m in self.mirrors])
 
-    @property
-    def mirror_orientations(self):
-        return np.array([m.normal for m in self.mirrors])
 
-    @property
-    def dome_center(self):
-        return self.dome.center
 
-    @property
-    def dome_radius(self):
-        return self.dome.radius
 
-    @property
-    def mirror_radius(self):
-        # Assuming all mirrors have the same radius for now, or take from first mirror
-        return self.mirrors[0].radius
 
-    @property
-    def projector_vert_fov(self):
-        return self.projectors[0].vert_fov_rad
 
-    @property
-    def projector_rays_u_samples(self):
-        return self.sampling['projector_rays_u_samples']
 
-    @property
-    def projector_rays_v_samples(self):
-        return self.sampling['projector_rays_v_samples']
 
-    @property
-    def projector_image_aspect(self):
-        return self.sampling['projector_image_aspect']
 
-    @property
-    def dome_img_height(self):
-        return self.sampling['dome_img_height']
 
-    @property
-    def dome_img_width(self):
-        return self.sampling['dome_img_width']
 
-    @property
-    def mirror_tex_height(self):
-        return self.sampling['mirror_tex_height']
 
-    @property
-    def mirror_tex_width(self):
-        return self.sampling['mirror_tex_width']
 
 global_config = Config()
