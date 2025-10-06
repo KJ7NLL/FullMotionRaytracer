@@ -6,7 +6,7 @@ from OpenGL.GLUT import *
 from OpenGL.GLUT import GLUT_BITMAP_8_BY_13
 
 from raytracer import ray_sphere_intersect, get_ortho_basis, reflect # Removed normalize
-from utils import normalize, Ray # Import normalize and Ray from utils
+from utils import normalize, Ray, rotation_matrix # Import normalize, Ray, and rotation_matrix from utils
 from input_handler import InputHandler
 from models.projector import Projector
 from models.mirror import Mirror
@@ -132,21 +132,62 @@ def display():
     for i, projector in enumerate(_projectors): # Iterate over Projector objects
         proj_pos = projector.position
         central_dir = projector.orientation # Access orientation from Projector object
-        u, v = get_ortho_basis(central_dir)
-        v = -v
-        
-        mirror = _mirrors[i] # Get corresponding mirror
+
+        # Get orientation parameters from the corresponding MirrorProj object
+        mp_config = global_config.mirror_projs[i]
+        orientation_mode = mp_config.orientation_mode
+        orientation_amount = mp_config.orientation_amount
+        orientation_sign = mp_config.orientation_sign
+
+        # Calculate the original angle and rotation axis used for the projector's orientation
+        mirror = _mirrors[i]
         mirror_center = mirror.position
+        original_proj_orientation = normalize(mirror_center - proj_pos)
+
+        temp_up = np.array([0.0, 0.0, 1.0])
+        if np.abs(np.dot(original_proj_orientation, temp_up)) > 0.9: # If nearly collinear
+            temp_up = np.array([0.0, 1.0, 0.0])
+        rotation_axis = normalize(np.cross(original_proj_orientation, temp_up))
+
+        mode = (orientation_mode or 'fov_fraction').lower()
+        sign = 1.0 if (orientation_sign or 'down').lower() == 'down' else -1.0
+
+        angle_radians = 0.0
+        if mode == 'centered':
+            angle_radians = 0.0
+        elif mode == 'degrees':
+            angle_radians = sign * np.deg2rad(orientation_amount)
+        elif mode == 'fov_fraction':
+            angle_radians = sign * (orientation_amount * projector.vert_fov_rad)
+        else:
+            angle_radians = sign * (0.5 * projector.vert_fov_rad)
+        
+        # Double the angle for the inverse rotation
+        angle_radians *= 2.0
+
+        # Apply the inverse rotation to the wireframe's central direction
+        K = np.array([
+            [0, -rotation_axis[2], rotation_axis[1]],
+            [rotation_axis[2], 0, -rotation_axis[0]],
+            [-rotation_axis[1], rotation_axis[0], 0]
+        ])
+        # Use -angle_radians to apply the inverse rotation
+        R_undo = np.identity(3) + np.sin(-angle_radians) * K + (1 - np.cos(-angle_radians)) * np.dot(K, K)
+
+        wireframe_central_dir = normalize(R_undo @ central_dir)
+        wireframe_u, wireframe_v = get_ortho_basis(wireframe_central_dir)
+        
         dist_to_mirror_center = np.linalg.norm(mirror_center - proj_pos)
         
         half_width = dist_to_mirror_center * np.tan(projector.vert_fov_rad / 2) * projector.image_aspect # Access from Projector object
-        full_height = dist_to_mirror_center * np.tan(projector.vert_fov_rad) # Access from Projector object
-        
+        half_height = dist_to_mirror_center * np.tan(projector.vert_fov_rad / 2) # symmetric about central ray
+        plane_center = proj_pos + wireframe_central_dir * dist_to_mirror_center
+
         corners = [
-            mirror_center - half_width * u, # Bottom-left
-            mirror_center + half_width * u, # Bottom-right
-            mirror_center + half_width * u + full_height * v, # Top-right
-            mirror_center - half_width * u + full_height * v  # Top-left
+            plane_center - half_width * wireframe_u - half_height * wireframe_v, # Bottom-left
+            plane_center + half_width * wireframe_u - half_height * wireframe_v, # Bottom-right
+            plane_center + half_width * wireframe_u + half_height * wireframe_v, # Top-right
+            plane_center - half_width * wireframe_u + half_height * wireframe_v  # Top-left
         ]
         # Lines from projector to corners
         for corner in corners:
