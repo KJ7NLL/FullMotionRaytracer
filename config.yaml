@@ -43,8 +43,8 @@ mirror_projs:
         #   `degrees` rotates projector in specified direction (sign) by `amount` degrees
         #   `fov_fraction` rotates the projector by `amount` fraction of the projector's
         #   vertical field of view in `sign` direction
-        mode: degrees
-        amount: 5
+        mode: fov_fraction
+        amount: 0.5
         sign: up
     mirror:
       radius: 1.0
