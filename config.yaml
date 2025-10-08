@@ -5,8 +5,8 @@ dome:
 sampling:
   projector_rays_u_samples: 1000
   projector_rays_v_samples: 1000
-  dome_img_width: 400
-  dome_img_height: 200
+  dome_img_width: 1000
+  dome_img_height: 500
   projector_image_aspect: 1.7777777778
   mirror_tex_width: 256
   mirror_tex_height: 128
@@ -34,8 +34,8 @@ mirror_projs:
   - projector_ring_radius: 5.0
     mirror_ring_radius: 3.0
     projector:
-      image_path: images/REDL.png
-      vert_fov_rad: 0.6108652382
+      image_path: warped_output/warped_projector_0.png
+      vert_fov_rad: 0.8351673178
       image_aspect: 1.7777777778
       orientation_offset:
         # Mode options:
@@ -43,7 +43,7 @@ mirror_projs:
         #   `degrees` rotates projector in specified direction (sign) by `amount` degrees
         #   `fov_fraction` rotates the projector by `amount` fraction of the projector's
         #   vertical field of view in `sign` direction
-        mode: fov_fraction
+        mode: centered
         amount: 0.5
         sign: up
     mirror:
@@ -55,11 +55,11 @@ mirror_projs:
   - projector_ring_radius: 5.0
     mirror_ring_radius: 3.0
     projector:
-      image_path: images/GREENL.png
-      vert_fov_rad: 0.6108652382
+      image_path: warped_output/warped_projector_1.png
+      vert_fov_rad: 0.8351673178
       image_aspect: 1.7777777778
       orientation_offset:
-        mode: fov_fraction
+        mode: centered
         amount: 0.5
         sign: up
     mirror:
@@ -71,11 +71,11 @@ mirror_projs:
   - projector_ring_radius: 5.0
     mirror_ring_radius: 3.0
     projector:
-      image_path: images/BLUEL.png
-      vert_fov_rad: 0.6108652382
+      image_path: warped_output/warped_projector_2.png
+      vert_fov_rad: 0.8351673178
       image_aspect: 1.7777777778
       orientation_offset:
-        mode: fov_fraction 
+        mode: centered
         amount: 0.5
         sign: up
     mirror:

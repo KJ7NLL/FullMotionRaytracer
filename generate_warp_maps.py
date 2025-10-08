@@ -9,8 +9,26 @@ for projection through spherical mirrors onto the dome.
 
 import numpy as np
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from configs import global_config
 from image_warper import trace_backward_ray
+
+
+def process_row(v, projector_width, projector, mirror, dome,
+                camera_yaw_rad, camera_pitch_rad, camera_fov_horizontal_rad,
+                camera_aspect, projector_height):
+    """Process a single row of the lookup table."""
+    row = np.zeros((projector_width, 2), dtype=np.float32)
+    for u in range(projector_width):
+        source_u, source_v = trace_backward_ray(
+            u, v, projector, mirror, dome,
+            camera_yaw_rad, camera_pitch_rad,
+            camera_fov_horizontal_rad, camera_aspect,
+            projector_width, projector_height
+        )
+        row[u, 0] = source_u
+        row[u, 1] = source_v
+    return v, row
 
 
 def main():
@@ -21,19 +39,21 @@ def main():
     output_dir = "warp_maps"
     os.makedirs(output_dir, exist_ok=True)
 
-    # Projector output resolution (reduced for testing)
-    projector_width = 640
+    # Projector output resolution
     projector_height = 360
+    projector_width = int(projector_height * (16/9))  # 16/9 aspect ratio
 
     # Rectilinear camera parameters
     camera_fov_horizontal_deg = 120.0
-    camera_aspect = 16.0 / 9.0
+    camera_aspect = 1/1 # square
     camera_pitch_deg = 0.0
 
     print("Generating warp lookup tables...")
     print(f"Projector resolution: {projector_width}x{projector_height}")
     print(f"Camera FOV: {camera_fov_horizontal_deg}°")
     print()
+
+    num_threads = os.cpu_count() or 4
 
     for i, mirror_proj in enumerate(config.mirror_projs):
         projector = mirror_proj.projector
@@ -46,6 +66,7 @@ def main():
         print(f"Processing projector {i}...")
         print(f"  Mirror azimuth: {camera_yaw_deg}°")
         print(f"  Camera yaw: {camera_yaw_deg}°")
+        print(f"  Using {num_threads} threads")
 
         total_pixels = projector_width * projector_height
 
@@ -55,20 +76,25 @@ def main():
         camera_pitch_rad = np.radians(camera_pitch_deg)
         camera_fov_horizontal_rad = np.radians(camera_fov_horizontal_deg)
 
-        for v in range(projector_height):
-            if v % 10 == 0:
-                progress = (v * projector_width) / total_pixels * 100
-                print(f"\r  Progress: {progress:.1f}%", end="", flush=True)
+        # Process rows in parallel
+        completed_rows = 0
+        with ThreadPoolExecutor(max_workers=num_threads) as executor:
+            futures = {
+                executor.submit(
+                    process_row, v, projector_width, projector, mirror, dome,
+                    camera_yaw_rad, camera_pitch_rad, camera_fov_horizontal_rad,
+                    camera_aspect, projector_height
+                ): v for v in range(projector_height)
+            }
 
-            for u in range(projector_width):
-                source_u, source_v = trace_backward_ray(
-                    u, v, projector, mirror, dome,
-                    camera_yaw_rad, camera_pitch_rad,
-                    camera_fov_horizontal_rad, camera_aspect,
-                    projector_width, projector_height
-                )
-                lookup_table[v, u, 0] = source_u
-                lookup_table[v, u, 1] = source_v
+            for future in as_completed(futures):
+                v, row = future.result()
+                lookup_table[v] = row
+                completed_rows += 1
+
+                if completed_rows % 10 == 0 or completed_rows == projector_height:
+                    progress = (completed_rows / projector_height) * 100
+                    print(f"\r  Progress: {progress:.1f}%", end="", flush=True)
 
         print(f"\r  Progress: 100.0%")
 

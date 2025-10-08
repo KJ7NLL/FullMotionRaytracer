@@ -41,20 +41,39 @@ def reflect(incident, normal):
 
 def euler_rotation_matrix(yaw_rad, pitch_rad, roll_rad):
     """
-    Build rotation matrix from Euler angles (ZYX convention).
-    yaw: rotation around Z axis (azimuth)
-    pitch: rotation around Y axis (elevation)
-    roll: rotation around X axis
-    """
-    cy, sy = np.cos(yaw_rad), np.sin(yaw_rad)
-    cp, sp = np.cos(pitch_rad), np.sin(pitch_rad)
-    cr, sr = np.cos(roll_rad), np.sin(roll_rad)
+    Build rotation matrix for camera orientation.
 
-    R = np.array([
-        [cy*cp, cy*sp*sr - sy*cr, cy*sp*cr + sy*sr],
-        [sy*cp, sy*sp*sr + cy*cr, sy*sp*cr - cy*sr],
-        [-sp,   cp*sr,            cp*cr           ]
+    Camera looks down -Z in local space.
+    yaw: azimuth angle (0 = +X direction, 90° = +Y direction)
+    pitch: elevation angle (0 = horizontal, + = up, - = down)
+    roll: rotation around view direction
+
+    The camera's -Z axis (forward) points toward [cos(yaw)*cos(pitch), sin(yaw)*cos(pitch), sin(pitch)]
+    """
+    # Forward direction in world space
+    forward = np.array([
+        np.cos(yaw_rad) * np.cos(pitch_rad),
+        np.sin(yaw_rad) * np.cos(pitch_rad),
+        np.sin(pitch_rad)
     ])
+
+    # Right direction (perpendicular to forward and world-up)
+    world_up = np.array([0, 0, 1])
+    if np.abs(np.dot(forward, world_up)) > 0.999:
+        # Looking nearly straight up/down, use different reference
+        world_up = np.array([1, 0, 0])
+
+    right = normalize(np.cross(forward, world_up))
+    up = normalize(np.cross(right, forward))
+
+    # Apply roll
+    cr, sr = np.cos(roll_rad), np.sin(roll_rad)
+    right_rolled = cr * right + sr * up
+    up_rolled = -sr * right + cr * up
+
+    # Rotation matrix: columns are right, up, -forward (camera looks down -Z)
+    R = np.column_stack([right_rolled, up_rolled, -forward])
+
     return R
 
 
@@ -84,23 +103,26 @@ def trace_backward_ray(u, v, projector, mirror, dome,
     ray_local_dir = normalize(ray_local_dir)
 
     # Step 3: Transform ray to world space
-    # Build rotation matrix from projector orientation (looking down -Z in local space)
-    proj_forward = normalize(projector.orientation)
+    # Use same coordinate system as raytracer.py
+    central_dir = normalize(projector.orientation)
 
-    # Create orthonormal basis
-    if np.abs(proj_forward[2]) < 0.9:
-        temp_up = np.array([0.0, 0.0, 1.0])
+    # Get orthonormal basis (matching raytracer.py get_ortho_basis)
+    if np.abs(central_dir[2]) < 0.9:
+        temp = np.array([0, 0, 1])
     else:
-        temp_up = np.array([0.0, 1.0, 0.0])
+        temp = np.array([0, 1, 0])
+    u = normalize(np.cross(central_dir, temp))
+    v = normalize(np.cross(central_dir, u))
 
-    proj_right = normalize(np.cross(temp_up, proj_forward))
-    proj_up = normalize(np.cross(proj_forward, proj_right))
+    # Build ray direction: central_dir + dx*u + dy*v
+    # From raytracer.py: dx = su * tan(fov/2) * aspect, dy = sv * tan(fov/2)
+    # But we have local ray already in terms of ray_local_x, ray_local_y, ray_local_z
+    # Need to map: ray_local_x → dx, ray_local_y → dy
+    # Since ray_local_z = -1 and we normalize, need to reconstruct
+    dx = ray_local_x
+    dy = ray_local_y
 
-    # Rotation matrix: columns are right, up, -forward (since camera looks down -Z)
-    proj_rotation = np.column_stack([proj_right, proj_up, -proj_forward])
-
-    ray_world_dir = proj_rotation @ ray_local_dir
-    ray_world_dir = normalize(ray_world_dir)
+    ray_world_dir = normalize(central_dir + dx * u + dy * v)
     ray_world_origin = projector.position
 
     # Step 4: Ray-sphere intersection (mirror)
@@ -161,7 +183,7 @@ def trace_backward_ray(u, v, projector, mirror, dome,
 
     # Step 12: Convert NDC to source image pixel coordinates
     source_u = (x_ndc + 1.0) / 2.0
-    source_v = (y_ndc + 1.0) / 2.0
+    source_v = 1.0 - (y_ndc + 1.0) / 2.0  # Flip v (images are top-down)
 
     return source_u, source_v
 
