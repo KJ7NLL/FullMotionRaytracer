@@ -7,6 +7,9 @@ from models.dome import Dome
 from utils import normalize, Ray
 from configs import global_config # Import global_config
 
+# Constants
+BLACK_PIXEL_THRESHOLD = 0.01  # Threshold for skipping black pixels (RGB values below this are considered black)
+
 def reflect(i, n):
     return i - 2 * np.dot(i, n) * n
 
@@ -54,8 +57,8 @@ def init_worker(projectors: list[Projector], mirrors: list[Mirror], dome: Dome):
     _dome = dome
 
 def compute_chunk(start: int, size: int):
-    local_dome_hits = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width'])))
-    local_dome_colors = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3))
+    local_dome_hits = [np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']))) for _ in range(len(_projectors))]
+    local_dome_colors = [np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3)) for _ in range(len(_projectors))]
     local_mirror_hits = [np.zeros((int(global_config.sampling['mirror_tex_height']), int(global_config.sampling['mirror_tex_width']))) for _ in range(len(_projectors))]
     local_mirror_colors = [np.zeros((int(global_config.sampling['mirror_tex_height']), int(global_config.sampling['mirror_tex_width']), 3)) for _ in range(len(_projectors))]
     
@@ -105,6 +108,9 @@ def compute_chunk(start: int, size: int):
         iu_img = int(np.clip(u_img, 0, projector.image_width - 1))
         iv_img = int(np.clip(v_img, 0, projector.image_height - 1))
         color = projector.image_data[iv_img, iu_img][:3] # Ensure color is RGB (3 channels)
+
+        if np.all(color < BLACK_PIXEL_THRESHOLD):
+            continue
         
         # Accumulate on mirror
         pole = -central_dir # Use the direction back to the projector as the pole for texture mapping
@@ -144,8 +150,8 @@ def compute_chunk(start: int, size: int):
         col = int(np.clip(u_tex * int(global_config.sampling['dome_img_width']), 0, int(global_config.sampling['dome_img_width']) - 1))
         row = int(np.clip(v_tex * int(global_config.sampling['dome_img_height']), 0, int(global_config.sampling['dome_img_height']) - 1))
 
-        local_dome_colors[row, col] += color
-        local_dome_hits[row, col] += 1
+        local_dome_colors[i][row, col] += color
+        local_dome_hits[i][row, col] += 1
 
     return local_dome_hits, local_dome_colors, local_mirror_hits, local_mirror_colors
 
@@ -162,23 +168,29 @@ def compute_projection(projectors: list[Projector], mirrors: list[Mirror], dome:
 
     with ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker, initargs=(projectors, mirrors, dome)) as executor:
         futures = [executor.submit(compute_chunk, start, size) for start, size in chunks]
-        total_dome_hits = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width'])))
-        total_dome_colors = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3))
         num_projectors = len(projectors)
+        total_dome_hits = [np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']))) for _ in range(num_projectors)]
+        total_dome_colors = [np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3)) for _ in range(num_projectors)]
         total_mirror_hits = [np.zeros((int(global_config.sampling['mirror_tex_height']), int(global_config.sampling['mirror_tex_width']))) for _ in range(num_projectors)]
         total_mirror_colors = [np.zeros((int(global_config.sampling['mirror_tex_height']), int(global_config.sampling['mirror_tex_width']), 3)) for _ in range(num_projectors)]
         for future in futures:
             d_hits, d_cols, m_hits, m_cols = future.result()
-            total_dome_hits += d_hits
-            total_dome_colors += d_cols
             for j in range(num_projectors):
+                total_dome_hits[j] += d_hits[j]
+                total_dome_colors[j] += d_cols[j]
                 total_mirror_hits[j] += m_hits[j]
                 total_mirror_colors[j] += m_cols[j]
 
-    # Compute dome image
-    dome_image = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3))
-    mask = total_dome_hits > 0
-    dome_image[mask] = total_dome_colors[mask] / total_dome_hits[mask][:, np.newaxis]
+    # Compute dome image with per-projector normalization, then additive blending
+    projector_dome_images = []
+    for j in range(num_projectors):
+        mask = total_dome_hits[j] > 0
+        proj_img = np.zeros((int(global_config.sampling['dome_img_height']), int(global_config.sampling['dome_img_width']), 3))
+        proj_img[mask] = total_dome_colors[j][mask] / total_dome_hits[j][mask][:, np.newaxis]
+        projector_dome_images.append(proj_img)
+
+    dome_image = np.sum(projector_dome_images, axis=0)
+    dome_image = np.clip(dome_image, 0, 1)
 
     # Compute mirror images
     mirror_images = []
