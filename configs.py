@@ -37,10 +37,24 @@ class Config:
             mirror_cfg = mp_config['mirror']
             mirror_pos = mirror_cfg.get('position', [3.0, 0.0])
 
+            # Support vert_fov_rad, vert_fov_ratio, or throw_ratio
+            image_aspect = float(proj_cfg['image_aspect'])
+            if 'vert_fov_rad' in proj_cfg:
+                vert_fov_rad = float(proj_cfg['vert_fov_rad'])
+            elif 'vert_fov_ratio' in proj_cfg:
+                vert_fov_rad = 2.0 * np.arctan(float(proj_cfg['vert_fov_ratio']))
+            elif 'throw_ratio' in proj_cfg:
+                # throw_ratio = distance / image_width
+                # tan(vert_fov/2) = 1 / (2 * throw_ratio * aspect)
+                throw_ratio = float(proj_cfg['throw_ratio'])
+                vert_fov_rad = 2.0 * np.arctan(1.0 / (2.0 * throw_ratio * image_aspect))
+            else:
+                raise ValueError("Projector config must specify vert_fov_rad, vert_fov_ratio, or throw_ratio")
+
             mirror_proj_instance = MirrorProj(
                 dome=self.dome,
                 projector_image_path=proj_cfg['image_path'],
-                projector_vert_fov_rad=proj_cfg['vert_fov_rad'],
+                projector_vert_fov_rad=vert_fov_rad,
                 projector_image_aspect=proj_cfg['image_aspect'],
                 projector_ring_radius=mp_config['projector_ring_radius'],
                 mirror_radius=mirror_cfg['radius'],

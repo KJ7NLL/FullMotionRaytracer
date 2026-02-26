@@ -39,7 +39,8 @@ mirror_projs:
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_0.png
-      vert_fov_rad: 0.8351673178
+      # throw_ratio = distance / image_width
+      throw_ratio: 0.634
       image_aspect: 1.7777777778
       orientation_offset:
         # Mode options:
@@ -63,7 +64,7 @@ mirror_projs:
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_1.png
-      vert_fov_rad: 0.8351673178
+      throw_ratio: 0.634
       image_aspect: 1.7777777778
       orientation_offset:
         mode: centered
@@ -79,7 +80,7 @@ mirror_projs:
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_2.png
-      vert_fov_rad: 0.8351673178
+      throw_ratio: 0.63
       image_aspect: 1.7777777778
       orientation_offset:
         mode: centered
