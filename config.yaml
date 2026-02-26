@@ -5,16 +5,16 @@ dome:
 # Viewer position inside the dome (for off-center viewing correction)
 # Coordinates relative to dome center: [x, y, z]
 # Default [0, 0, 0] places viewer at dome center
-viewer_position: [0.0, 0.0, 3.0]
+viewer_position: [-0.5, 0.0, 0.44]
 
 sampling:
-  projector_rays_u_samples: 1000
-  projector_rays_v_samples: 1000
-  dome_img_width: 1000
-  dome_img_height: 1000
+  projector_rays_u_samples: 4096
+  projector_rays_v_samples: 4096
+  dome_img_width: 4096
+  dome_img_height: 4096
   projector_image_aspect: 1.7777777778
-  mirror_tex_width: 256
-  mirror_tex_height: 128
+  mirror_tex_width: 1024
+  mirror_tex_height: 1024
 
   # Visualization parameters
   camera_fov_deg: 60.0
