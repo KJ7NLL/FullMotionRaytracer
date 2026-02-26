@@ -68,7 +68,8 @@ def main():
             camera_aspect=camera_aspect,
             projector_width=projector_width,
             projector_height=projector_height,
-            viewer_position=viewer_position
+            viewer_position=viewer_position,
+            normalize_uv=True
         )
 
         elapsed = time.perf_counter() - start_time

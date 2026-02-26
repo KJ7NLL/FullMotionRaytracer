@@ -139,7 +139,9 @@ def generate_warp_lookup_table_vectorized(
     camera_aspect: float,
     projector_width: int,
     projector_height: int,
-    viewer_position: np.ndarray = None
+    viewer_position: np.ndarray = None,
+    direct_dome_fallback: bool = False,
+    normalize_uv: bool = False
 ) -> np.ndarray:
     """
     Generate warp lookup table using vectorized operations.
@@ -157,6 +159,10 @@ def generate_warp_lookup_table_vectorized(
         projector_width: Output width in pixels
         projector_height: Output height in pixels
         viewer_position: Viewer position inside dome (defaults to dome center)
+        direct_dome_fallback: If True, rays missing the mirror project directly
+            onto the dome, allowing full image coverage
+        normalize_uv: If True, rescale UV coordinates so the used range spans
+            the full [0, 1] interval, utilizing the entire source image
 
     Returns:
         Lookup table of shape (projector_height, projector_width, 2)
@@ -246,11 +252,32 @@ def generate_warp_lookup_table_vectorized(
     epsilon = 0.0001
     reflected_origins = mirror_hit_points + epsilon * reflected_dirs
 
-    # Step 6: Ray-sphere intersection (dome)
+    # Step 6: Ray-sphere intersection (dome) for reflected rays
     t_dome, dome_hit_points, dome_valid = ray_sphere_intersect_batch(
         reflected_origins, reflected_dirs,
         dome.center, dome.radius
     )
+
+    # Combined validity for mirror path
+    mirror_path_valid = mirror_valid & front_face_valid & dome_valid
+
+    # Step 6b: Direct dome fallback for rays that miss mirror
+    if direct_dome_fallback:
+        t_direct, direct_hit_points, direct_valid = ray_sphere_intersect_batch(
+            ray_world_origins, ray_world_dirs,
+            dome.center, dome.radius
+        )
+        # Use direct hits where mirror path failed
+        use_direct = direct_valid & ~mirror_path_valid
+        dome_hit_points = np.where(
+            use_direct[..., np.newaxis],
+            direct_hit_points,
+            dome_hit_points
+        )
+        # Combined validity: mirror path OR direct path
+        combined_dome_valid = mirror_path_valid | use_direct
+    else:
+        combined_dome_valid = mirror_path_valid
 
     # Step 7: Viewer ray from viewer position to dome hit point
     viewer_ray_dirs = normalize_batch(dome_hit_points - viewer_position)
@@ -273,7 +300,7 @@ def generate_warp_lookup_table_vectorized(
     bounds_valid = (np.abs(x_ndc) <= 1.0) & (np.abs(y_ndc) <= 1.0)
 
     # Combine all validity masks
-    all_valid = mirror_valid & front_face_valid & dome_valid & frustum_valid & bounds_valid
+    all_valid = combined_dome_valid & frustum_valid & bounds_valid
 
     # Step 12: Convert NDC to source image pixel coordinates
     source_u = (x_ndc + 1.0) / 2.0
@@ -282,6 +309,20 @@ def generate_warp_lookup_table_vectorized(
     # Mark invalid pixels as -1
     source_u = np.where(all_valid, source_u, -1.0)
     source_v = np.where(all_valid, source_v, -1.0)
+
+    # Normalize UV range to use entire source image
+    if normalize_uv:
+        valid_u = source_u[all_valid]
+        valid_v = source_v[all_valid]
+        if len(valid_u) > 0:
+            u_min, u_max = valid_u.min(), valid_u.max()
+            v_min, v_max = valid_v.min(), valid_v.max()
+            u_range = u_max - u_min
+            v_range = v_max - v_min
+            if u_range > 1e-6:
+                source_u = np.where(all_valid, (source_u - u_min) / u_range, -1.0)
+            if v_range > 1e-6:
+                source_v = np.where(all_valid, (source_v - v_min) / v_range, -1.0)
 
     # Stack into lookup table
     lookup_table = np.stack([source_u, source_v], axis=-1).astype(np.float32)
