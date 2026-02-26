@@ -64,11 +64,13 @@ def display():
     global input_handler, _projectors, _mirrors, _dome, _dome_img_width, _dome_img_height, _mirror_tex_width, _mirror_tex_height
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     glLoadIdentity()
-    # Camera position
-    ex = input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.cos(input_handler.camera_theta)
-    ey = input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.sin(input_handler.camera_theta)
-    ez = input_handler.camera_radius * np.cos(input_handler.camera_phi)
-    gluLookAt(ex, ey, ez, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+    # Camera position relative to target
+    target = input_handler.camera_target
+    ex = target[0] + input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.cos(input_handler.camera_theta)
+    ey = target[1] + input_handler.camera_radius * np.sin(input_handler.camera_phi) * np.sin(input_handler.camera_theta)
+    ez = target[2] + input_handler.camera_radius * np.cos(input_handler.camera_phi)
+    gluLookAt(ex, ey, ez, target[0], target[1], target[2], 0.0, 0.0, 1.0)
     glBindTexture(GL_TEXTURE_2D, texture_id)
     # Draw dome inner surface
     q = gluNewQuadric()
@@ -277,8 +279,8 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     first_draw = True
     debug_rays = debug_rays
 
-    input_handler = InputHandler(_dome.radius) # Pass dome radius to InputHandler
-    input_handler.camera_radius = _dome.radius * global_config.sampling['camera_radius_scale'] # Use dome radius for camera initialization
+    input_handler = InputHandler(_dome.radius, global_config.viewer_position)
+    input_handler.camera_radius = _dome.radius * global_config.sampling['camera_radius_scale']
 
     glutInit(sys.argv)
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
@@ -291,10 +293,14 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     glutMotionFunc(input_handler.motion)
     glutKeyboardFunc(input_handler.keyboard)
     glutSpecialFunc(input_handler.special_keyboard)
-    print("PTZ Controls:")
-    print("- Drag left mouse: Pan / Tilt")
-    print("- Mouse wheel: Zoom in / out")
-    print("- Keyboard 'z': Zoom in, 'x': Zoom out")
-    print("- Arrow keys: Look around")
-    print("- 'q' or ESC: Quit")
+    print("Controls:")
+    print("  Right mouse drag:  Orbit (rotate view)")
+    print("  Middle mouse drag: Pan (move target)")
+    print("  Mouse wheel:       Zoom in/out")
+    print("  z/x:               Zoom in/out")
+    print("  Arrow keys:        Orbit")
+    print("  v:                 Jump to viewer position")
+    print("  c:                 Reset to dome center")
+    print("  q/ESC:             Quit")
+    print(f"Viewer position: {global_config.viewer_position}")
     glutMainLoop()

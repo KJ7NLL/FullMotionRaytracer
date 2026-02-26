@@ -7,8 +7,14 @@ class Config:
     def __init__(self, config_path='config.yaml'):
         self.config = self._load_config(config_path)
         self.dome = self._create_dome()
+        self.viewer_position = self._get_viewer_position()
         self.mirror_projs = self._create_mirror_projs()
         self.sampling = self.config['sampling']
+
+    def _get_viewer_position(self) -> np.ndarray:
+        """Get viewer position from config, defaulting to dome center."""
+        pos = self.config.get('viewer_position', [0.0, 0.0, 0.0])
+        return np.array(pos, dtype=float)
 
     def _load_config(self, config_path):
         with open(config_path, 'r') as f:

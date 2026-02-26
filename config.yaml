@@ -2,6 +2,11 @@ dome:
   center: [0.0, 0.0, 0.0]
   radius: 10.0
 
+# Viewer position inside the dome (for off-center viewing correction)
+# Coordinates relative to dome center: [x, y, z]
+# Default [0, 0, 0] places viewer at dome center
+viewer_position: [0.0, 0.0, 3.0]
+
 sampling:
   projector_rays_u_samples: 1000
   projector_rays_v_samples: 1000

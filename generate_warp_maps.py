@@ -16,7 +16,7 @@ from image_warper import trace_backward_ray
 
 def process_row(v, projector_width, projector, mirror, dome,
                 camera_yaw_rad, camera_pitch_rad, camera_fov_horizontal_rad,
-                camera_aspect, projector_height):
+                camera_aspect, projector_height, viewer_position):
     """Process a single row of the lookup table."""
     row = np.zeros((projector_width, 2), dtype=np.float32)
     for u in range(projector_width):
@@ -24,7 +24,8 @@ def process_row(v, projector_width, projector, mirror, dome,
             u, v, projector, mirror, dome,
             camera_yaw_rad, camera_pitch_rad,
             camera_fov_horizontal_rad, camera_aspect,
-            projector_width, projector_height
+            projector_width, projector_height,
+            viewer_position
         )
         row[u, 0] = source_u
         row[u, 1] = source_v
@@ -40,7 +41,7 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
 
     # Projector output resolution
-    projector_height = 360
+    projector_height = 1080
     projector_width = int(projector_height * (16/9))  # 16/9 aspect ratio
 
     # Rectilinear camera parameters
@@ -48,9 +49,13 @@ def main():
     camera_aspect = 1/1 # square
     camera_pitch_deg = 0.0
 
+    # Viewer position for off-center viewing correction
+    viewer_position = config.viewer_position
+
     print("Generating warp lookup tables...")
     print(f"Projector resolution: {projector_width}x{projector_height}")
     print(f"Camera FOV: {camera_fov_horizontal_deg}°")
+    print(f"Viewer position: {viewer_position}")
     print()
 
     num_threads = os.cpu_count() or 4
@@ -83,7 +88,7 @@ def main():
                 executor.submit(
                     process_row, v, projector_width, projector, mirror, dome,
                     camera_yaw_rad, camera_pitch_rad, camera_fov_horizontal_rad,
-                    camera_aspect, projector_height
+                    camera_aspect, projector_height, viewer_position
                 ): v for v in range(projector_height)
             }
 

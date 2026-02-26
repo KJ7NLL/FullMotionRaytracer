@@ -156,6 +156,8 @@ def main():
             continue
 
         source_image = mpimg.imread(source_path)
+        if source_image.ndim == 2:
+            source_image = np.stack([source_image, source_image, source_image], axis=-1)
         print(f"  Source resolution: {source_image.shape[1]}x{source_image.shape[0]}")
 
         # Load warp map

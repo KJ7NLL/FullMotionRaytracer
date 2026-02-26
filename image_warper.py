@@ -80,13 +80,19 @@ def euler_rotation_matrix(yaw_rad, pitch_rad, roll_rad):
 def trace_backward_ray(u, v, projector, mirror, dome,
                        camera_yaw_rad, camera_pitch_rad,
                        camera_fov_horizontal_rad, camera_aspect,
-                       projector_width, projector_height):
+                       projector_width, projector_height,
+                       viewer_position=None):
     """
     Trace backward from projector pixel (u, v) to find corresponding
     rectilinear camera image coordinates (source_u, source_v).
 
+    Args:
+        viewer_position: Position of viewer inside dome. If None, uses dome center.
+
     Returns: (source_u, source_v) or (-1, -1) if invalid
     """
+    if viewer_position is None:
+        viewer_position = dome.center
 
     # Step 1: Convert pixel to NDC [-1, 1]
     ndc_x = (u / projector_width) * 2.0 - 1.0
@@ -154,8 +160,8 @@ def trace_backward_ray(u, v, projector, mirror, dome,
 
     t_dome, dome_hit_point = dome_hit
 
-    # Step 7: Viewer ray from dome center to hit point
-    viewer_ray_dir = normalize(dome_hit_point - dome.center)
+    # Step 7: Viewer ray from viewer position to dome hit point
+    viewer_ray_dir = normalize(dome_hit_point - viewer_position)
 
     # Step 8: Transform viewer ray to camera local space
     camera_rotation = euler_rotation_matrix(camera_yaw_rad, camera_pitch_rad, 0.0)
@@ -191,9 +197,13 @@ def trace_backward_ray(u, v, projector, mirror, dome,
 def generate_warp_lookup_table(projector, mirror, dome,
                                 camera_yaw_deg, camera_pitch_deg,
                                 camera_fov_horizontal_deg, camera_aspect,
-                                projector_width, projector_height):
+                                projector_width, projector_height,
+                                viewer_position=None):
     """
     Generate lookup table mapping projector pixels to rectilinear image coordinates.
+
+    Args:
+        viewer_position: Position of viewer inside dome. If None, uses dome center.
 
     Returns: numpy array of shape (projector_height, projector_width, 2)
              where [:, :, 0] = source_u, [:, :, 1] = source_v
@@ -212,7 +222,8 @@ def generate_warp_lookup_table(projector, mirror, dome,
                 u, v, projector, mirror, dome,
                 camera_yaw_rad, camera_pitch_rad,
                 camera_fov_horizontal_rad, camera_aspect,
-                projector_width, projector_height
+                projector_width, projector_height,
+                viewer_position
             )
 
             lookup_table[v, u, 0] = source_u
