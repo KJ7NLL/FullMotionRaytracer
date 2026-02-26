@@ -34,18 +34,22 @@ class Config:
             orientation_amount = float(orient_cfg.get('amount', 0.5))
             orientation_sign = orient_cfg.get('sign', 'down')
 
+            mirror_cfg = mp_config['mirror']
+            mirror_pos = mirror_cfg.get('position', [3.0, 0.0])
+
             mirror_proj_instance = MirrorProj(
                 dome=self.dome,
                 projector_image_path=proj_cfg['image_path'],
                 projector_vert_fov_rad=proj_cfg['vert_fov_rad'],
                 projector_image_aspect=proj_cfg['image_aspect'],
                 projector_ring_radius=mp_config['projector_ring_radius'],
-                mirror_radius=mp_config['mirror']['radius'],
-                mirror_azimuth_deg=mp_config['mirror']['azimuth_deg'],
-                mirror_pitch_deg=mp_config['mirror']['pitch_deg'],
-                mirror_yaw_deg=mp_config['mirror']['yaw_deg'],
-                mirror_roll_deg=mp_config['mirror']['roll_deg'],
-                mirror_ring_radius=mp_config['mirror_ring_radius'],
+                mirror_radius=mirror_cfg['radius'],
+                mirror_azimuth_deg=mirror_cfg['azimuth_deg'],
+                mirror_pitch_deg=mirror_cfg['pitch_deg'],
+                mirror_yaw_deg=mirror_cfg['yaw_deg'],
+                mirror_roll_deg=mirror_cfg['roll_deg'],
+                mirror_position_x=float(mirror_pos[0]),
+                mirror_position_z=float(mirror_pos[1]),
                 orientation_mode=orientation_mode,
                 orientation_amount=orientation_amount,
                 orientation_sign=orientation_sign

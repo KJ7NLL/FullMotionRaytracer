@@ -12,7 +12,8 @@ class MirrorProj:
                  projector_image_aspect: float, projector_ring_radius: float,
                  mirror_radius: float, mirror_azimuth_deg: float,
                  mirror_pitch_deg: float, mirror_yaw_deg: float,
-                 mirror_roll_deg: float, mirror_ring_radius: float,
+                 mirror_roll_deg: float,
+                 mirror_position_x: float, mirror_position_z: float,
                  orientation_mode: str, orientation_amount: float,
                  orientation_sign: str):
 
@@ -26,7 +27,8 @@ class MirrorProj:
         self.mirror_pitch_deg = mirror_pitch_deg
         self.mirror_yaw_deg = mirror_yaw_deg
         self.mirror_roll_deg = mirror_roll_deg
-        self.mirror_ring_radius = mirror_ring_radius
+        self.mirror_position_x = mirror_position_x
+        self.mirror_position_z = mirror_position_z
 
         self.orientation_mode = orientation_mode
         self.orientation_amount = float(orientation_amount)
@@ -37,12 +39,12 @@ class MirrorProj:
         self._calculate_poses()
 
     def _calculate_poses(self):
-        # Azimuth direction vector
+        # Azimuth direction vector (radial direction in XY plane)
         ang = np.radians(self.mirror_azimuth_deg)
         dir_vec = np.array([np.cos(ang), np.sin(ang), 0.0])
 
-        # Positions
-        mirror_pos = self.mirror_ring_radius * dir_vec
+        # Mirror position: x is radial distance along azimuth, z is vertical
+        mirror_pos = self.mirror_position_x * dir_vec + np.array([0.0, 0.0, self.mirror_position_z])
         proj_pos = self.projector_ring_radius * dir_vec
 
         # --- Compute projector orientation offset first ---
