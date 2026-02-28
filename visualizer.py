@@ -11,6 +11,7 @@ from input_handler import InputHandler
 from models.projector import Projector
 from models.mirror import Mirror
 from models.dome import Dome
+from models.model_3d import Model3D
 from configs import global_config # Import global_config
 
 # Module globals for rendering
@@ -23,6 +24,8 @@ debug_rays = True
 _projectors: list[Projector] = None
 _mirrors: list[Mirror] = None
 _dome: Dome = None
+_models: list[Model3D] = None
+input_handler = None
 
 
 def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
@@ -51,14 +54,77 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 
+def update_projection():
+    """Update projection matrix with current FOV."""
+    global input_handler
+    viewport = glGetIntegerv(GL_VIEWPORT)
+    width = viewport[2]
+    height = viewport[3]
+    if height == 0:
+        height = 1
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    fov = input_handler.camera_fov if input_handler else global_config.sampling['camera_fov_deg']
+    gluPerspective(fov, float(width)/float(height), global_config.sampling['camera_near'], global_config.sampling['camera_far'])
+    glMatrixMode(GL_MODELVIEW)
+
+
 def reshape(width: int, height: int):
     if height == 0:
         height = 1
     glViewport(0, 0, width, height)
-    glMatrixMode(GL_PROJECTION)
-    glLoadIdentity()
-    gluPerspective(global_config.sampling['camera_fov_deg'], float(width)/float(height), global_config.sampling['camera_near'], global_config.sampling['camera_far'])
-    glMatrixMode(GL_MODELVIEW)
+    update_projection()
+
+def init_model_display_lists():
+    """Create OpenGL display lists for all models."""
+    if not _models:
+        return
+
+    for model in _models:
+        if len(model.faces) == 0:
+            continue
+
+        model.display_list_id = glGenLists(1)
+        glNewList(model.display_list_id, GL_COMPILE)
+
+        glBegin(GL_TRIANGLES)
+        for face_idx, face in enumerate(model.faces):
+            normal = model.face_normals[face_idx]
+            glNormal3fv(normal)
+            for vert_idx in face:
+                glVertex3fv(model.vertices[vert_idx])
+        glEnd()
+
+        glEndList()
+
+
+def draw_models():
+    """Render 3D models using cached display lists."""
+    if not _models:
+        return
+
+    glDisable(GL_TEXTURE_2D)
+    glColor3f(0.8, 0.8, 0.8)
+
+    for model in _models:
+        if model.display_list_id == 0:
+            continue
+
+        glPushMatrix()
+
+        # Apply transformations: translate, rotate, scale
+        glTranslatef(model.position[0], model.position[1], model.position[2])
+        glRotatef(model.rotation[2], 0, 0, 1)  # yaw
+        glRotatef(model.rotation[1], 0, 1, 0)  # pitch
+        glRotatef(model.rotation[0], 1, 0, 0)  # roll
+        glScalef(model.scale, model.scale, model.scale)
+
+        glCallList(model.display_list_id)
+
+        glPopMatrix()
+
+    glEnable(GL_TEXTURE_2D)
+
 
 def display():
     global input_handler, _projectors, _mirrors, _dome, _dome_img_width, _dome_img_height, _mirror_tex_width, _mirror_tex_height
@@ -101,7 +167,12 @@ def display():
         gluSphere(q, mirror.radius, 32, 16) # Access radius from Mirror object
         gluDeleteQuadric(q)
         glPopMatrix()
+
+    # Draw 3D models
+    draw_models()
+
     glDisable(GL_TEXTURE_2D)
+
     # Draw projectors
     glColor3f(0.0, 0.0, 1.0)
     glPointSize(global_config.sampling['projector_marker_size'])
@@ -270,16 +341,22 @@ def display():
     glutSwapBuffers()
 
 def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], debug_rays: bool = True):
-    
-    global input_handler, _projectors, _mirrors, _dome, first_draw
-    
+
+    global input_handler, _projectors, _mirrors, _dome, _models, first_draw
+
     _projectors = [mp.projector for mp in global_config.mirror_projs]
     _mirrors = [mp.mirror for mp in global_config.mirror_projs]
     _dome = global_config.dome
+    _models = global_config.models
     first_draw = True
     debug_rays = debug_rays
 
-    input_handler = InputHandler(_dome.radius, global_config.viewer_position)
+    input_handler = InputHandler(
+        _dome.radius,
+        global_config.viewer_position,
+        initial_fov=global_config.sampling['camera_fov_deg'],
+        fov_changed_callback=update_projection
+    )
     input_handler.camera_radius = _dome.radius * global_config.sampling['camera_radius_scale']
 
     glutInit(sys.argv)
@@ -287,6 +364,7 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     glutInitWindowSize(global_config.sampling['window_size_w'], global_config.sampling['window_size_h'])
     glutCreateWindow(b"3D Dome Projection with PTZ Controls")
     init(dome_texture, mirror_textures)
+    init_model_display_lists()
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
     glutMouseFunc(input_handler.mouse)
@@ -296,8 +374,8 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     print("Controls:")
     print("  Right mouse drag:  Orbit (rotate view)")
     print("  Middle mouse drag: Pan (move target)")
-    print("  Mouse wheel:       Zoom in/out")
-    print("  z/x:               Zoom in/out")
+    print("  Mouse wheel:       Dolly in/out (move closer/farther)")
+    print("  x/X:               Zoom in/out (change FOV)")
     print("  Arrow keys:        Orbit")
     print("  v:                 Jump to viewer position")
     print("  c:                 Reset to dome center")

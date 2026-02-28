@@ -4,6 +4,7 @@ from OpenGL.GLUT import (
     GLUT_KEY_UP, GLUT_KEY_DOWN,
     glutPostRedisplay
 )
+from typing import Callable, Optional
 import sys
 import numpy as np
 
@@ -15,7 +16,8 @@ class InputHandler:
     Supports orbit rotation, panning, zooming, and jumping to viewer position.
     """
 
-    def __init__(self, dome_radius: float, viewer_position: np.ndarray = None):
+    def __init__(self, dome_radius: float, viewer_position: np.ndarray = None, initial_fov: float = 60.0,
+                 fov_changed_callback: Optional[Callable] = None):
         self.dome_radius = dome_radius
         self.viewer_position = viewer_position if viewer_position is not None else np.array([0.0, 0.0, 0.0])
 
@@ -23,9 +25,13 @@ class InputHandler:
         self.camera_theta = 0.0
         self.camera_phi = np.pi / 2.0
         self.camera_radius = None
+        self.camera_fov = initial_fov
 
         # Camera target (look-at point)
         self.camera_target = np.array([0.0, 0.0, 0.0])
+
+        # Callbacks
+        self.fov_changed_callback = fov_changed_callback
 
         # Mouse state
         self.mouse_x = 0
@@ -63,13 +69,13 @@ class InputHandler:
         elif button == 3:  # Wheel up - zoom in
             if state == GLUT_DOWN:
                 self.camera_radius *= 0.9
-                self.camera_radius = max(self.dome_radius * 0.1, self.camera_radius)
+                self.camera_radius = max(0.001, self.camera_radius)
                 glutPostRedisplay()
 
         elif button == 4:  # Wheel down - zoom out
             if state == GLUT_DOWN:
                 self.camera_radius *= 1.1
-                self.camera_radius = min(self.dome_radius * 0.99, self.camera_radius)
+                self.camera_radius = min(self.dome_radius * 5.0, self.camera_radius)
                 glutPostRedisplay()
 
     def motion(self, x: int, y: int) -> None:
@@ -109,13 +115,19 @@ class InputHandler:
         if key == b'q' or key == b'\x1b':
             sys.exit(0)
 
-        elif key == b'z':
-            self.camera_radius *= 0.9
-            self.camera_radius = max(self.dome_radius * 0.1, self.camera_radius)
-
         elif key == b'x':
-            self.camera_radius *= 1.1
-            self.camera_radius = min(self.dome_radius * 0.99, self.camera_radius)
+            # Zoom in (decrease FOV)
+            self.camera_fov *= 0.9
+            self.camera_fov = max(5.0, self.camera_fov)
+            if self.fov_changed_callback:
+                self.fov_changed_callback()
+
+        elif key == b'X':
+            # Zoom out (increase FOV)
+            self.camera_fov *= 1.1
+            self.camera_fov = min(120.0, self.camera_fov)
+            if self.fov_changed_callback:
+                self.fov_changed_callback()
 
         elif key == b'v':
             # Jump to viewer position from config
