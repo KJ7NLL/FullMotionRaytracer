@@ -2,6 +2,7 @@ import yaml
 import numpy as np
 from models.dome import Dome
 from models.mirror_proj import MirrorProj
+from models.model_3d import Model3D
 
 class Config:
     def __init__(self, config_path='config.yaml'):
@@ -9,7 +10,9 @@ class Config:
         self.dome = self._create_dome()
         self.viewer_position = self._get_viewer_position()
         self.mirror_projs = self._create_mirror_projs()
+        self.models = self._create_models()
         self.sampling = self.config['sampling']
+        self.warp_generation = self.config.get('warp_generation', {})
 
     def _get_viewer_position(self) -> np.ndarray:
         """Get viewer position from config, defaulting to dome center."""
@@ -23,6 +26,23 @@ class Config:
     def _create_dome(self):
         dome_config = self.config['dome']
         return Dome(center=dome_config['center'], radius=dome_config['radius'])
+
+    def _create_models(self) -> list:
+        """Create Model3D objects from config."""
+        models_config = self.config.get('models', [])
+        if not models_config:
+            return []
+
+        models = []
+        for model_cfg in models_config:
+            model = Model3D(
+                path=model_cfg['path'],
+                position=np.array(model_cfg.get('position', [0.0, 0.0, 0.0])),
+                scale=float(model_cfg.get('scale', 1.0)),
+                rotation=np.array(model_cfg.get('rotation', [0.0, 0.0, 0.0]))
+            )
+            models.append(model)
+        return models
 
     def _create_mirror_projs(self):
         mirror_projs_list = []

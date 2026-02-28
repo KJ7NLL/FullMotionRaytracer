@@ -1,6 +1,6 @@
 dome:
   center: [0.0, 0.0, 0.0]
-  radius: 2.5
+  radius: 1.25
 
 # Viewer position inside the dome (for off-center viewing correction)
 # Coordinates relative to dome center: [x, y, z]
@@ -35,12 +35,33 @@ sampling:
     - [-0.8, 0.8]
     - [-0.0, -1.8]
 
+# Warp map generation parameters
+warp_generation:
+  projector_width: 1920
+  projector_height: 1080
+  camera_fov_horizontal_deg: 120
+  camera_aspect: 1 # square source images
+  camera_pitch_deg: 20
+  dome_overlap_resolution: 2048  # resolution for overlap detection grid
+  output_dir: warp_maps
+
+# 3D models to display in the scene
+# Each model has a path (OBJ file), position [x, y, z], scale, and rotation [roll, pitch, yaw] in degrees
+models:
+#   - path: /home/zeke/Documents/f-22 liveries/cockpit/edge of cockpit.obj
+#     position: [0.0, 0.1, 0.0]
+#     scale: 1.0
+#     rotation: [90.0, 0.0, 180]  # rotate 90 deg around X to convert Y-up to Z-up
+  - path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
+    position: [0.0, 0.0, -4.005]
+    scale: 1.0
+    rotation: [0, 0.0, 180]
 mirror_projs:
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_0.png
       # throw_ratio = distance / image_width
-      throw_ratio: 0.634
+      throw_ratio: 1.4
       image_aspect: 1.7777777778
       orientation_offset:
         # Mode options:
@@ -57,14 +78,14 @@ mirror_projs:
       #   z: vertical offset (up/down)
       position: [0.62, 0.0]
       radius: 0.15
-      azimuth_deg: 0.0
+      azimuth_deg: 30
       pitch_deg: 0.0
       yaw_deg: 0
       roll_deg: 0.0
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_1.png
-      throw_ratio: 0.634
+      throw_ratio: 1.4
       image_aspect: 1.7777777778
       orientation_offset:
         mode: centered
@@ -73,14 +94,14 @@ mirror_projs:
     mirror:
       position: [0.62, 0.0]
       radius: 0.15
-      azimuth_deg: 120.0
+      azimuth_deg: 150.0
       pitch_deg: 0.0
       yaw_deg: 0
       roll_deg: 0.0
   - projector_ring_radius: 1.25
     projector:
       image_path: warped_output/warped_projector_2.png
-      throw_ratio: 0.63
+      throw_ratio: 1.4
       image_aspect: 1.7777777778
       orientation_offset:
         mode: centered
@@ -89,7 +110,7 @@ mirror_projs:
     mirror:
       position: [0.62, 0.0]
       radius: 0.15
-      azimuth_deg: 240.0
+      azimuth_deg: 270.0
       pitch_deg: 0.0
       yaw_deg: 0
       roll_deg: 0.0
