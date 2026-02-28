@@ -327,7 +327,28 @@ def generate_warp_lookup_table_vectorized(
     # Stack into lookup table
     lookup_table = np.stack([source_u, source_v], axis=-1).astype(np.float32)
 
-    return lookup_table
+    # Compute dome UV coordinates for overlap detection
+    # Convert dome hit points to spherical coordinates
+    dome_rel = dome_hit_points - dome.center
+    r = np.linalg.norm(dome_rel, axis=-1, keepdims=True)
+    r_safe = np.where(r > 1e-5, r, 1.0)
+    dome_normalized = dome_rel / r_safe
+
+    # Spherical coordinates: theta (azimuth), phi (elevation)
+    dome_theta = np.arctan2(dome_normalized[..., 0], -dome_normalized[..., 1])
+    dome_phi = np.arccos(np.clip(dome_normalized[..., 2], -1.0, 1.0))
+
+    # Convert to UV [0, 1]
+    dome_u = (dome_theta + np.pi) / (2.0 * np.pi)
+    dome_v = dome_phi / np.pi
+
+    # Mark invalid as -1
+    dome_u = np.where(all_valid, dome_u, -1.0)
+    dome_v = np.where(all_valid, dome_v, -1.0)
+
+    dome_uv = np.stack([dome_u, dome_v], axis=-1).astype(np.float32)
+
+    return lookup_table, dome_uv
 
 
 def apply_warp_vectorized(source_image: np.ndarray, lookup_table: np.ndarray) -> np.ndarray:
