@@ -1,20 +1,21 @@
 """
-Numba-accelerated raytracer.
+Numba-accelerated raytracer with multi-bounce reflections.
 
-Uses JIT compilation for maximum performance on CPU.
+Uses JIT compilation for maximum performance.
+Supports arbitrary scene objects with reflectivity.
 """
 
 import numpy as np
 from numba import njit, prange
-from models.projector import Projector
-from models.mirror import Mirror
-from models.dome import Dome
-from configs import global_config
+from configs import global_config, Projector
+from models.scene_object import Sphere, Plane, Mesh
 
 BLACK_PIXEL_THRESHOLD = 0.01
+EPSILON = np.float32(1e-5)
+NO_HIT = np.float32(1e30)
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def normalize_vec3(v):
     """Normalize a 3D vector."""
     norm = np.sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
@@ -23,13 +24,13 @@ def normalize_vec3(v):
     return v
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def dot3(a, b):
     """Dot product of two 3D vectors."""
     return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def cross3(a, b):
     """Cross product of two 3D vectors."""
     return np.array([
@@ -39,7 +40,7 @@ def cross3(a, b):
     ], dtype=np.float32)
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def reflect3(incident, normal):
     """Reflect incident vector across normal."""
     d = dot3(incident, normal)
@@ -50,72 +51,327 @@ def reflect3(incident, normal):
     ], dtype=np.float32)
 
 
-@njit(fastmath=True)
-def ray_sphere_intersect(origin, direction, center, radius):
+@njit(fastmath=True, cache=True)
+def ray_sphere_intersect(origin, direction, center, radius, inside):
     """
     Ray-sphere intersection.
 
-    Returns (t, hit) where t is distance and hit is boolean.
+    Args:
+        inside: If True, return inside intersection (for domes)
+
+    Returns (t, normal) or (NO_HIT, zeros)
     """
     oc = origin - center
     a = dot3(direction, direction)
-    b = 2.0 * dot3(oc, direction)
+    b = np.float32(2.0) * dot3(oc, direction)
     c = dot3(oc, oc) - radius * radius
-    discriminant = b*b - 4*a*c
+    discriminant = b*b - np.float32(4.0)*a*c
 
     if discriminant < 0:
-        return np.inf, False
+        return NO_HIT, np.zeros(3, dtype=np.float32)
 
     sqrt_disc = np.sqrt(discriminant)
-    inv_2a = 1.0 / (2.0 * a + 1e-10)
+    inv_2a = np.float32(1.0) / (np.float32(2.0) * a + np.float32(1e-10))
     t1 = (-b - sqrt_disc) * inv_2a
     t2 = (-b + sqrt_disc) * inv_2a
 
-    if t1 > 1e-5:
-        return t1, True
-    if t2 > 1e-5:
-        return t2, True
-    return np.inf, False
+    if inside:
+        # Want the far intersection (inside sphere)
+        t = t2 if t2 > EPSILON else t1
+    else:
+        # Want the near intersection (outside sphere)
+        t = t1 if t1 > EPSILON else t2
+
+    if t < EPSILON:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    hit_pos = np.array([
+        origin[0] + t * direction[0],
+        origin[1] + t * direction[1],
+        origin[2] + t * direction[2]
+    ], dtype=np.float32)
+
+    if inside:
+        # Normal points inward
+        normal = normalize_vec3(center - hit_pos)
+    else:
+        # Normal points outward
+        normal = normalize_vec3(hit_pos - center)
+
+    # Front face check for outside spheres
+    if not inside and dot3(direction, normal) >= 0:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    return np.float32(t), normal
 
 
-@njit(parallel=True, fastmath=True, cache=True)
+@njit(fastmath=True, cache=True)
+def ray_plane_intersect(origin, direction, plane_pos, plane_normal, half_w, half_h, u_axis, v_axis):
+    """Ray-plane intersection for rectangular plane."""
+    denom = dot3(direction, plane_normal)
+
+    if abs(denom) < EPSILON:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    t = dot3(plane_pos - origin, plane_normal) / denom
+
+    if t < EPSILON:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    hit_pos = np.array([
+        origin[0] + t * direction[0],
+        origin[1] + t * direction[1],
+        origin[2] + t * direction[2]
+    ], dtype=np.float32)
+
+    local_pos = hit_pos - plane_pos
+    u_coord = dot3(local_pos, u_axis)
+    v_coord = dot3(local_pos, v_axis)
+
+    if abs(u_coord) > half_w or abs(v_coord) > half_h:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    # Normal faces the ray
+    if denom > 0:
+        normal = np.array([-plane_normal[0], -plane_normal[1], -plane_normal[2]], dtype=np.float32)
+    else:
+        normal = np.array([plane_normal[0], plane_normal[1], plane_normal[2]], dtype=np.float32)
+
+    return np.float32(t), normal
+
+
+@njit(fastmath=True, cache=True)
+def ray_triangle_intersect(origin, direction, v0, v1, v2):
+    """Ray-triangle intersection using Möller-Trumbore algorithm."""
+    edge1 = v1 - v0
+    edge2 = v2 - v0
+    h = cross3(direction, edge2)
+    a = dot3(edge1, h)
+
+    if abs(a) < EPSILON:
+        return NO_HIT
+
+    f = np.float32(1.0) / a
+    s = origin - v0
+    u = f * dot3(s, h)
+
+    if u < 0.0 or u > 1.0:
+        return NO_HIT
+
+    q = cross3(s, edge1)
+    v = f * dot3(direction, q)
+
+    if v < 0.0 or u + v > 1.0:
+        return NO_HIT
+
+    t = f * dot3(edge2, q)
+
+    if t > EPSILON:
+        return np.float32(t)
+    return NO_HIT
+
+
+@njit(fastmath=True, cache=True)
+def ray_aabb_intersect(origin, direction, box_min, box_max):
+    """Ray-AABB intersection test."""
+    inv_dir = np.array([
+        np.float32(1.0) / (direction[0] + np.float32(1e-10)),
+        np.float32(1.0) / (direction[1] + np.float32(1e-10)),
+        np.float32(1.0) / (direction[2] + np.float32(1e-10))
+    ], dtype=np.float32)
+
+    t1 = (box_min[0] - origin[0]) * inv_dir[0]
+    t2 = (box_max[0] - origin[0]) * inv_dir[0]
+    t3 = (box_min[1] - origin[1]) * inv_dir[1]
+    t4 = (box_max[1] - origin[1]) * inv_dir[1]
+    t5 = (box_min[2] - origin[2]) * inv_dir[2]
+    t6 = (box_max[2] - origin[2]) * inv_dir[2]
+
+    tmin = max(max(min(t1, t2), min(t3, t4)), min(t5, t6))
+    tmax = min(min(max(t1, t2), max(t3, t4)), max(t5, t6))
+
+    return tmax >= tmin and tmax > 0
+
+
+@njit(fastmath=True, cache=True)
+def intersect_bvh(origin, direction, bvh_nodes, tri_indices, tri_v0, tri_v1, tri_v2, tri_normals, best_t):
+    """Traverse BVH to find closest triangle intersection."""
+    if len(bvh_nodes) == 0:
+        return NO_HIT, np.zeros(3, dtype=np.float32), -1
+
+    closest_t = best_t
+    closest_normal = np.zeros(3, dtype=np.float32)
+    closest_idx = -1
+
+    # Stack-based traversal
+    stack = np.zeros(64, dtype=np.int32)
+    stack_ptr = 0
+    stack[stack_ptr] = 0  # root node
+    stack_ptr += 1
+
+    while stack_ptr > 0:
+        stack_ptr -= 1
+        node_idx = stack[stack_ptr]
+
+        if node_idx < 0 or node_idx >= len(bvh_nodes):
+            continue
+
+        node = bvh_nodes[node_idx]
+        box_min = np.array([node[0], node[1], node[2]], dtype=np.float32)
+        box_max = np.array([node[3], node[4], node[5]], dtype=np.float32)
+
+        if not ray_aabb_intersect(origin, direction, box_min, box_max):
+            continue
+
+        child1 = int(node[6])
+        child2 = int(node[7])
+
+        # Leaf node (positive indices = triangle range)
+        if child1 >= 0 and child2 >= 0:
+            start = child1
+            end = child2
+            for i in range(start, end):
+                tri_idx = tri_indices[i]
+                t = ray_triangle_intersect(origin, direction, tri_v0[tri_idx], tri_v1[tri_idx], tri_v2[tri_idx])
+                if t < closest_t:
+                    closest_t = t
+                    n = tri_normals[tri_idx]
+                    if dot3(direction, n) > 0:
+                        closest_normal = np.array([-n[0], -n[1], -n[2]], dtype=np.float32)
+                    else:
+                        closest_normal = np.array([n[0], n[1], n[2]], dtype=np.float32)
+                    closest_idx = tri_idx
+        else:
+            # Internal node - push children
+            if child1 < 0 and stack_ptr < 63:
+                stack[stack_ptr] = -child1 - 1
+                stack_ptr += 1
+            if child2 < 0 and stack_ptr < 63:
+                stack[stack_ptr] = -child2 - 1
+                stack_ptr += 1
+
+    return closest_t, closest_normal, closest_idx
+
+
+# Hit type constants
+HIT_NONE = np.int32(0)
+HIT_SPHERE = np.int32(1)
+HIT_PLANE = np.int32(2)
+HIT_MESH = np.int32(3)
+
+
+@njit(fastmath=True, cache=False)
+def find_closest_hit(
+    origin, direction,
+    # Spheres: (center, radius, reflectivity, inside)
+    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Planes: (pos, normal, half_size, u_axis, v_axis, reflectivity)
+    plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    # Meshes: flat triangle arrays
+    mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+    mesh_reflectivities, mesh_offsets, n_meshes
+):
+    """Find closest intersection with any scene object.
+
+    Returns: (t, normal, reflectivity, hit_type, hit_index)
+        hit_type: HIT_NONE, HIT_SPHERE, HIT_PLANE, or HIT_MESH
+        hit_index: index of hit object (triangle index for mesh)
+    """
+    closest_t = NO_HIT
+    hit_normal = np.zeros(3, dtype=np.float32)
+    hit_reflectivity = np.float32(0.0)
+    hit_type = np.int32(0)  # HIT_NONE
+    hit_index = np.int32(-1)
+
+    # Check spheres (hit_type = 1)
+    for i in range(n_spheres):
+        t, normal = ray_sphere_intersect(
+            origin, direction,
+            sphere_centers[i], sphere_radii[i], sphere_inside[i]
+        )
+        if t < closest_t:
+            closest_t = t
+            hit_normal = normal
+            hit_reflectivity = sphere_reflectivities[i]
+            hit_type = np.int32(1)  # HIT_SPHERE
+            hit_index = np.int32(i)
+
+    # Check planes (hit_type = 2)
+    for i in range(n_planes):
+        t, normal = ray_plane_intersect(
+            origin, direction,
+            plane_positions[i], plane_normals[i],
+            plane_half_sizes[i, 0], plane_half_sizes[i, 1],
+            plane_u_axes[i], plane_v_axes[i]
+        )
+        if t < closest_t:
+            closest_t = t
+            hit_normal = normal
+            hit_reflectivity = plane_reflectivities[i]
+            hit_type = np.int32(2)  # HIT_PLANE
+            hit_index = np.int32(i)
+
+    # Check meshes (hit_type = 3)
+    for i in range(n_meshes):
+        start = mesh_offsets[i]
+        end = mesh_offsets[i + 1] if i + 1 < len(mesh_offsets) else len(mesh_tri_v0)
+
+        for tri_idx in range(start, end):
+            t = ray_triangle_intersect(
+                origin, direction,
+                mesh_tri_v0[tri_idx], mesh_tri_v1[tri_idx], mesh_tri_v2[tri_idx]
+            )
+            if t < closest_t:
+                closest_t = t
+                n = mesh_tri_normals[tri_idx]
+                if dot3(direction, n) > 0:
+                    hit_normal = np.array([-n[0], -n[1], -n[2]], dtype=np.float32)
+                else:
+                    hit_normal = np.array([n[0], n[1], n[2]], dtype=np.float32)
+                hit_reflectivity = mesh_reflectivities[i]
+                hit_type = np.int32(3)  # HIT_MESH
+                hit_index = np.int32(tri_idx)
+
+    return closest_t, hit_normal, hit_reflectivity, hit_type, hit_index
+
+
+@njit(parallel=True, fastmath=True, cache=False)
 def trace_rays_kernel(
     proj_pos, central_dir, u_basis, v_basis, tan_half_fov, aspect,
-    mirror_center, mirror_radius,
-    dome_center, dome_radius,
     image_data, img_w, img_h,
     u_samples, v_samples,
-    dome_h, dome_w,
-    mirror_h, mirror_w,
-    pole, pole_u, pole_v
+    output_h, output_w,
+    max_bounces,
+    # Scene data
+    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+    mesh_reflectivities, mesh_offsets, n_meshes,
+    n_mesh_tris,
+    # Dome info for output mapping
+    dome_center, dome_radius
 ):
-    """
-    Trace all rays for one projector. Parallelized over rays.
-
-    Returns flat arrays of (dome_row, dome_col, color, valid) for accumulation.
-    """
+    """Trace rays with multi-bounce reflections."""
     n_rays = u_samples * v_samples
 
-    # Output arrays
+    # Dome hit output
     dome_rows = np.empty(n_rays, dtype=np.int32)
     dome_cols = np.empty(n_rays, dtype=np.int32)
     dome_colors = np.empty((n_rays, 3), dtype=np.float32)
     dome_valid = np.zeros(n_rays, dtype=np.bool_)
 
-    mirror_rows = np.empty(n_rays, dtype=np.int32)
-    mirror_cols = np.empty(n_rays, dtype=np.int32)
-    mirror_colors = np.empty((n_rays, 3), dtype=np.float32)
-    mirror_valid = np.zeros(n_rays, dtype=np.bool_)
+    # Mesh hit output
+    mesh_tri_idx = np.empty(n_rays, dtype=np.int32)
+    mesh_tri_colors = np.empty((n_rays, 3), dtype=np.float32)
+    mesh_tri_valid = np.zeros(n_rays, dtype=np.bool_)
 
     for idx in prange(n_rays):
         iu = idx // v_samples
         iv = idx % v_samples
 
-        # Sample coordinates [-1, 1]
         su = 2.0 * (iu + 0.5) / u_samples - 1.0
         sv = 2.0 * (iv + 0.5) / v_samples - 1.0
 
-        # Ray direction
         dx = su * tan_half_fov * aspect
         dy = sv * tan_half_fov
 
@@ -126,129 +382,92 @@ def trace_rays_kernel(
         ], dtype=np.float32)
         ray_dir = normalize_vec3(ray_dir)
 
-        # Sample image color
+        # Sample image
         u_img = int((su + 1.0) * 0.5 * (img_w - 1))
         v_img = int((1.0 - sv) * 0.5 * (img_h - 1))
-        if u_img < 0:
-            u_img = 0
-        if u_img >= img_w:
-            u_img = img_w - 1
-        if v_img < 0:
-            v_img = 0
-        if v_img >= img_h:
-            v_img = img_h - 1
+        u_img = max(0, min(u_img, img_w - 1))
+        v_img = max(0, min(v_img, img_h - 1))
 
         color_r = image_data[v_img, u_img, 0]
         color_g = image_data[v_img, u_img, 1]
         color_b = image_data[v_img, u_img, 2]
 
-        # Skip black pixels
-        color_max = color_r
-        if color_g > color_max:
-            color_max = color_g
-        if color_b > color_max:
-            color_max = color_b
-        if color_max < BLACK_PIXEL_THRESHOLD:
+        if max(color_r, max(color_g, color_b)) < BLACK_PIXEL_THRESHOLD:
             continue
 
-        # Intersect with mirror
-        t_mirror, hit_mirror = ray_sphere_intersect(proj_pos, ray_dir, mirror_center, mirror_radius)
-        if not hit_mirror:
-            continue
+        ray_origin = proj_pos.copy()
+        ray_intensity = np.float32(1.0)
 
-        mirror_hit = np.array([
-            proj_pos[0] + t_mirror * ray_dir[0],
-            proj_pos[1] + t_mirror * ray_dir[1],
-            proj_pos[2] + t_mirror * ray_dir[2]
-        ], dtype=np.float32)
+        for bounce in range(max_bounces):
+            t, hit_normal, refl, hit_type, hit_idx = find_closest_hit(
+                ray_origin, ray_dir,
+                sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+                plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+                mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+                mesh_reflectivities, mesh_offsets, n_meshes
+            )
 
-        # Mirror normal
-        mirror_normal = normalize_vec3(mirror_hit - mirror_center)
+            if t >= NO_HIT - 1.0:
+                break
 
-        # Front face check
-        if dot3(ray_dir, mirror_normal) >= 0:
-            continue
+            hit_pos = np.array([
+                ray_origin[0] + t * ray_dir[0],
+                ray_origin[1] + t * ray_dir[1],
+                ray_origin[2] + t * ray_dir[2]
+            ], dtype=np.float32)
 
-        # Mirror texture mapping
-        dir_hit = normalize_vec3(mirror_hit - mirror_center)
-        dot_p = dot3(dir_hit, pole)
-        if dot_p <= 0:
-            continue
+            deposit = (1.0 - refl) * ray_intensity
 
-        phi_m = np.arccos(min(max(dot_p, 0.0), 1.0))
-        theta_m = np.arctan2(dot3(dir_hit, pole_v), dot3(dir_hit, pole_u))
-        u_tex_m = (theta_m + np.pi) / (2.0 * np.pi)
-        v_tex_m = phi_m / np.pi
+            if deposit > 0.01:
+                # Record mesh hit (hit_type == 3)
+                if hit_type == 3 and hit_idx >= 0 and hit_idx < n_mesh_tris:
+                    mesh_tri_idx[idx] = hit_idx
+                    mesh_tri_colors[idx, 0] = color_r * deposit
+                    mesh_tri_colors[idx, 1] = color_g * deposit
+                    mesh_tri_colors[idx, 2] = color_b * deposit
+                    mesh_tri_valid[idx] = True
 
-        col_m = int(u_tex_m * mirror_w)
-        row_m = int(v_tex_m * mirror_h)
-        if col_m < 0:
-            col_m = 0
-        if col_m >= mirror_w:
-            col_m = mirror_w - 1
-        if row_m < 0:
-            row_m = 0
-        if row_m >= mirror_h:
-            row_m = mirror_h - 1
+                # Record dome hit (hit_type == 1, check distance to confirm it's dome not mirror)
+                if hit_type == 1:
+                    dist_to_dome = np.sqrt(
+                        (hit_pos[0] - dome_center[0])**2 +
+                        (hit_pos[1] - dome_center[1])**2 +
+                        (hit_pos[2] - dome_center[2])**2
+                    )
+                    if abs(dist_to_dome - dome_radius) < 0.1:
+                        r = np.sqrt(hit_pos[0]**2 + hit_pos[1]**2 + hit_pos[2]**2)
+                        if r > EPSILON:
+                            theta = np.arctan2(hit_pos[0], -hit_pos[1])
+                            phi = np.arccos(min(max(hit_pos[2] / r, -1.0), 1.0))
 
-        mirror_rows[idx] = row_m
-        mirror_cols[idx] = col_m
-        mirror_colors[idx, 0] = color_r
-        mirror_colors[idx, 1] = color_g
-        mirror_colors[idx, 2] = color_b
-        mirror_valid[idx] = True
+                            u_tex = (theta + np.pi) / (2.0 * np.pi)
+                            v_tex = phi / np.pi
 
-        # Reflect ray
-        reflected_dir = reflect3(ray_dir, mirror_normal)
-        reflected_dir = normalize_vec3(reflected_dir)
-        reflected_origin = np.array([
-            mirror_hit[0] + 1e-4 * reflected_dir[0],
-            mirror_hit[1] + 1e-4 * reflected_dir[1],
-            mirror_hit[2] + 1e-4 * reflected_dir[2]
-        ], dtype=np.float32)
+                            col = int(u_tex * output_w)
+                            row = int(v_tex * output_h)
+                            col = max(0, min(col, output_w - 1))
+                            row = max(0, min(row, output_h - 1))
 
-        # Intersect with dome
-        t_dome, hit_dome = ray_sphere_intersect(reflected_origin, reflected_dir, dome_center, dome_radius)
-        if not hit_dome:
-            continue
+                            dome_rows[idx] = row
+                            dome_cols[idx] = col
+                            dome_colors[idx, 0] = color_r * deposit
+                            dome_colors[idx, 1] = color_g * deposit
+                            dome_colors[idx, 2] = color_b * deposit
+                            dome_valid[idx] = True
 
-        dome_hit = np.array([
-            reflected_origin[0] + t_dome * reflected_dir[0],
-            reflected_origin[1] + t_dome * reflected_dir[1],
-            reflected_origin[2] + t_dome * reflected_dir[2]
-        ], dtype=np.float32)
+            ray_intensity *= refl
+            if ray_intensity < 0.01:
+                break
 
-        # Dome equirectangular mapping
-        r = np.sqrt(dome_hit[0]**2 + dome_hit[1]**2 + dome_hit[2]**2)
-        if r < 1e-5:
-            continue
+            ray_dir = reflect3(ray_dir, hit_normal)
+            ray_dir = normalize_vec3(ray_dir)
+            ray_origin = np.array([
+                hit_pos[0] + EPSILON * ray_dir[0],
+                hit_pos[1] + EPSILON * ray_dir[1],
+                hit_pos[2] + EPSILON * ray_dir[2]
+            ], dtype=np.float32)
 
-        theta_d = np.arctan2(dome_hit[0], -dome_hit[1])
-        phi_d = np.arccos(min(max(dome_hit[2] / r, -1.0), 1.0))
-
-        u_tex_d = (theta_d + np.pi) / (2.0 * np.pi)
-        v_tex_d = phi_d / np.pi
-
-        col_d = int(u_tex_d * dome_w)
-        row_d = int(v_tex_d * dome_h)
-        if col_d < 0:
-            col_d = 0
-        if col_d >= dome_w:
-            col_d = dome_w - 1
-        if row_d < 0:
-            row_d = 0
-        if row_d >= dome_h:
-            row_d = dome_h - 1
-
-        dome_rows[idx] = row_d
-        dome_cols[idx] = col_d
-        dome_colors[idx, 0] = color_r
-        dome_colors[idx, 1] = color_g
-        dome_colors[idx, 2] = color_b
-        dome_valid[idx] = True
-
-    return (dome_rows, dome_cols, dome_colors, dome_valid,
-            mirror_rows, mirror_cols, mirror_colors, mirror_valid)
+    return dome_rows, dome_cols, dome_colors, dome_valid, mesh_tri_idx, mesh_tri_colors, mesh_tri_valid
 
 
 def get_ortho_basis(central_dir):
@@ -265,103 +484,232 @@ def get_ortho_basis(central_dir):
     return u.astype(np.float32), v.astype(np.float32)
 
 
-def compute_projection_vectorized(projectors: list, mirrors: list, dome: Dome) -> tuple:
-    """
-    Compute dome and mirror projections using numba-accelerated raytracing.
+def prepare_scene_data(objects):
+    """Convert scene objects to flat arrays for Numba."""
+    spheres = [o for o in objects if isinstance(o, Sphere)]
+    planes = [o for o in objects if isinstance(o, Plane)]
+    meshes = [o for o in objects if isinstance(o, Mesh)]
 
-    Args:
-        projectors: List of Projector objects
-        mirrors: List of Mirror objects (spherical)
-        dome: Dome object
+    # Spheres
+    n_spheres = len(spheres)
+    if n_spheres > 0:
+        sphere_centers = np.array([s.position for s in spheres], dtype=np.float32)
+        sphere_radii = np.array([s.radius for s in spheres], dtype=np.float32)
+        sphere_reflectivities = np.array([s.reflectivity for s in spheres], dtype=np.float32)
+        sphere_inside = np.array([s.inside for s in spheres], dtype=np.bool_)
+    else:
+        sphere_centers = np.zeros((0, 3), dtype=np.float32)
+        sphere_radii = np.zeros(0, dtype=np.float32)
+        sphere_reflectivities = np.zeros(0, dtype=np.float32)
+        sphere_inside = np.zeros(0, dtype=np.bool_)
+
+    # Planes
+    n_planes = len(planes)
+    if n_planes > 0:
+        plane_positions = np.array([p.position for p in planes], dtype=np.float32)
+        plane_normals = np.array([p.normal for p in planes], dtype=np.float32)
+        plane_half_sizes = np.array([[p.size[0]/2, p.size[1]/2] for p in planes], dtype=np.float32)
+        plane_u_axes = np.array([p.u_axis for p in planes], dtype=np.float32)
+        plane_v_axes = np.array([p.v_axis for p in planes], dtype=np.float32)
+        plane_reflectivities = np.array([p.reflectivity for p in planes], dtype=np.float32)
+    else:
+        plane_positions = np.zeros((0, 3), dtype=np.float32)
+        plane_normals = np.zeros((0, 3), dtype=np.float32)
+        plane_half_sizes = np.zeros((0, 2), dtype=np.float32)
+        plane_u_axes = np.zeros((0, 3), dtype=np.float32)
+        plane_v_axes = np.zeros((0, 3), dtype=np.float32)
+        plane_reflectivities = np.zeros(0, dtype=np.float32)
+
+    # Meshes
+    n_meshes = len(meshes)
+    all_tri_v0, all_tri_v1, all_tri_v2, all_tri_normals = [], [], [], []
+    mesh_reflectivities = []
+    mesh_offsets = [0]
+
+    for mesh in meshes:
+        if len(mesh.faces) == 0:
+            mesh_offsets.append(len(all_tri_v0))
+            mesh_reflectivities.append(mesh.reflectivity)
+            continue
+
+        transformed = mesh.get_transformed_vertices().astype(np.float32)
+        for face_idx, face in enumerate(mesh.faces):
+            all_tri_v0.append(transformed[face[0]])
+            all_tri_v1.append(transformed[face[1]])
+            all_tri_v2.append(transformed[face[2]])
+            all_tri_normals.append(mesh.face_normals[face_idx])
+
+        mesh_reflectivities.append(mesh.reflectivity)
+        mesh_offsets.append(len(all_tri_v0))
+
+    if len(all_tri_v0) > 0:
+        mesh_tri_v0 = np.array(all_tri_v0, dtype=np.float32)
+        mesh_tri_v1 = np.array(all_tri_v1, dtype=np.float32)
+        mesh_tri_v2 = np.array(all_tri_v2, dtype=np.float32)
+        mesh_tri_normals = np.array(all_tri_normals, dtype=np.float32)
+    else:
+        mesh_tri_v0 = np.zeros((0, 3), dtype=np.float32)
+        mesh_tri_v1 = np.zeros((0, 3), dtype=np.float32)
+        mesh_tri_v2 = np.zeros((0, 3), dtype=np.float32)
+        mesh_tri_normals = np.zeros((0, 3), dtype=np.float32)
+
+    mesh_reflectivities = np.array(mesh_reflectivities, dtype=np.float32) if mesh_reflectivities else np.zeros(0, dtype=np.float32)
+    mesh_offsets = np.array(mesh_offsets, dtype=np.int32)
+
+    return {
+        'sphere_centers': sphere_centers,
+        'sphere_radii': sphere_radii,
+        'sphere_reflectivities': sphere_reflectivities,
+        'sphere_inside': sphere_inside,
+        'n_spheres': np.int32(n_spheres),
+        'plane_positions': plane_positions,
+        'plane_normals': plane_normals,
+        'plane_half_sizes': plane_half_sizes,
+        'plane_u_axes': plane_u_axes,
+        'plane_v_axes': plane_v_axes,
+        'plane_reflectivities': plane_reflectivities,
+        'n_planes': np.int32(n_planes),
+        'mesh_tri_v0': mesh_tri_v0,
+        'mesh_tri_v1': mesh_tri_v1,
+        'mesh_tri_v2': mesh_tri_v2,
+        'mesh_tri_normals': mesh_tri_normals,
+        'mesh_reflectivities': mesh_reflectivities,
+        'mesh_offsets': mesh_offsets,
+        'n_meshes': np.int32(n_meshes),
+    }
+
+
+def compute_projection():
+    """
+    Compute dome projection using scene objects and projectors from config.
 
     Returns:
-        dome_image: Combined dome texture (H, W, 3)
-        mirror_images: List of mirror textures
+        dome_image: Dome texture (H, W, 3)
+        mesh_colors: List of per-face color arrays for each mesh
     """
-    num_projectors = len(projectors)
-    u_samples = int(global_config.sampling['projector_rays_u_samples'])
-    v_samples = int(global_config.sampling['projector_rays_v_samples'])
-    dome_h = int(global_config.sampling['dome_img_height'])
-    dome_w = int(global_config.sampling['dome_img_width'])
-    mirror_h = int(global_config.sampling['mirror_tex_height'])
-    mirror_w = int(global_config.sampling['mirror_tex_width'])
-    dome_size = dome_h * dome_w
-    mirror_size = mirror_h * mirror_w
+    objects = global_config.objects
+    projectors = global_config.projectors
 
-    dome_center = np.asarray(dome.center, dtype=np.float32)
+    u_samples = int(global_config.sampling.get('projector_rays_u_samples', 1024))
+    v_samples = int(global_config.sampling.get('projector_rays_v_samples', 1024))
+    output_h = int(global_config.sampling.get('dome_img_height', 2048))
+    output_w = int(global_config.sampling.get('dome_img_width', 2048))
+    max_bounces = int(global_config.sampling.get('max_bounces', 8))
 
-    # Accumulators (flat for bincount)
-    dome_hits_flat = np.zeros(dome_size, dtype=np.int64)
-    dome_colors_flat = np.zeros((dome_size, 3), dtype=np.float64)
-    mirror_images = []
+    # Find dome for output mapping
+    dome = global_config.dome
+    if dome is None:
+        raise ValueError("No dome (inside sphere) found in scene")
 
-    for i in range(num_projectors):
-        projector = projectors[i]
-        mirror = mirrors[i]
+    dome_center = np.asarray(dome.position, dtype=np.float32)
+    dome_radius = np.float32(dome.radius)
 
-        proj_pos = np.asarray(projector.position, dtype=np.float32)
-        central_dir = np.asarray(projector.orientation, dtype=np.float32)
+    # Prepare scene data
+    scene = prepare_scene_data(objects)
+
+    # Mesh color accumulators
+    n_tris = len(scene['mesh_tri_v0'])
+    mesh_tri_colors = np.zeros((n_tris, 3), dtype=np.float64)
+    mesh_tri_hits = np.zeros(n_tris, dtype=np.int64)
+
+    print(f"Scene: {scene['n_spheres']} spheres, {scene['n_planes']} planes, {scene['n_meshes']} meshes")
+    print(f"Triangles: {n_tris}")
+
+    # Debug mesh positions
+    meshes = [o for o in objects if isinstance(o, Mesh)]
+    for i, mesh in enumerate(meshes):
+        raw_z_min, raw_z_max = mesh.vertices[:, 2].min(), mesh.vertices[:, 2].max()
+        print(f"Mesh '{mesh.name}': position={mesh.position}, scale={mesh.scale}")
+        print(f"  Raw vertex z-range: [{raw_z_min:.2f}, {raw_z_max:.2f}]")
+
+    if n_tris > 0:
+        all_verts = np.vstack([scene['mesh_tri_v0'], scene['mesh_tri_v1'], scene['mesh_tri_v2']])
+        print(f"Mesh bounds: x=[{all_verts[:,0].min():.2f}, {all_verts[:,0].max():.2f}] "
+              f"y=[{all_verts[:,1].min():.2f}, {all_verts[:,1].max():.2f}] "
+              f"z=[{all_verts[:,2].min():.2f}, {all_verts[:,2].max():.2f}]")
+    print(f"Ray samples: {u_samples}x{v_samples} = {u_samples*v_samples} per projector")
+    print(f"Max bounces: {max_bounces}")
+
+    # Accumulators
+    output_size = output_h * output_w
+    dome_hits = np.zeros(output_size, dtype=np.int64)
+    dome_colors = np.zeros((output_size, 3), dtype=np.float64)
+
+    for i, proj in enumerate(projectors):
+        print(f"  Projector {i} ({proj.name})...")
+
+        proj_pos = np.asarray(proj.position, dtype=np.float32)
+        central_dir = np.asarray(proj.orientation, dtype=np.float32)
         central_dir = central_dir / np.linalg.norm(central_dir)
-        mirror_center = np.asarray(mirror.position, dtype=np.float32)
 
         u_basis, v_basis = get_ortho_basis(central_dir)
-        tan_half_fov = np.float32(np.tan(projector.vert_fov_rad / 2))
+        tan_half_fov = np.float32(np.tan(proj.vert_fov_rad / 2))
 
-        pole = -central_dir
-        pole_u, pole_v = get_ortho_basis(pole)
+        image_data = proj.image_data[:, :, :3].astype(np.float32)
 
-        image_data = projector.image_data[:, :, :3].astype(np.float32)
-
-        # Trace rays
-        (d_rows, d_cols, d_colors, d_valid,
-         m_rows, m_cols, m_colors, m_valid) = trace_rays_kernel(
+        result = trace_rays_kernel(
             proj_pos, central_dir, u_basis, v_basis,
-            tan_half_fov, np.float32(projector.image_aspect),
-            mirror_center, np.float32(mirror.radius),
-            dome_center, np.float32(dome.radius),
-            image_data, projector.image_width, projector.image_height,
+            tan_half_fov, np.float32(proj.image_aspect),
+            image_data, proj.image_width, proj.image_height,
             u_samples, v_samples,
-            dome_h, dome_w,
-            mirror_h, mirror_w,
-            pole, pole_u, pole_v
+            output_h, output_w,
+            max_bounces,
+            scene['sphere_centers'], scene['sphere_radii'], scene['sphere_reflectivities'], scene['sphere_inside'], scene['n_spheres'],
+            scene['plane_positions'], scene['plane_normals'], scene['plane_half_sizes'], scene['plane_u_axes'], scene['plane_v_axes'], scene['plane_reflectivities'], scene['n_planes'],
+            scene['mesh_tri_v0'], scene['mesh_tri_v1'], scene['mesh_tri_v2'], scene['mesh_tri_normals'],
+            scene['mesh_reflectivities'], scene['mesh_offsets'], scene['n_meshes'],
+            np.int32(n_tris),
+            dome_center, dome_radius
         )
 
-        # Accumulate dome
-        n_valid_d = np.sum(d_valid)
-        print(f"  Projector {i}: {n_valid_d} valid dome hits")
+        rows, cols, colors, valid, m_tri_idx, m_tri_colors, m_tri_valid = result
 
-        if n_valid_d > 0:
-            flat_idx = d_rows[d_valid].astype(np.int64) * dome_w + d_cols[d_valid].astype(np.int64)
-            dome_hits_flat += np.bincount(flat_idx, minlength=dome_size)
+        n_dome_valid = np.sum(valid)
+        n_mesh_valid = np.sum(m_tri_valid)
+        # Debug: check how many rays had any color deposited
+        total_rays = u_samples * v_samples
+        print(f"    {n_dome_valid} dome hits, {n_mesh_valid} mesh hits (of {total_rays} rays)")
+
+        # Accumulate dome hits
+        if n_dome_valid > 0:
+            flat_idx = rows[valid].astype(np.int64) * output_w + cols[valid].astype(np.int64)
+            dome_hits += np.bincount(flat_idx, minlength=output_size)
             for c in range(3):
-                dome_colors_flat[:, c] += np.bincount(
-                    flat_idx, weights=d_colors[d_valid, c], minlength=dome_size
-                )
+                dome_colors[:, c] += np.bincount(flat_idx, weights=colors[valid, c], minlength=output_size)
 
-        # Mirror image
-        m_img = np.zeros((mirror_h, mirror_w, 3), dtype=np.float32)
-        n_valid_m = np.sum(m_valid)
-        if n_valid_m > 0:
-            flat_idx_m = m_rows[m_valid].astype(np.int64) * mirror_w + m_cols[m_valid].astype(np.int64)
-            m_hits = np.bincount(flat_idx_m, minlength=mirror_size)
-            m_colors_flat = np.zeros((mirror_size, 3), dtype=np.float64)
+        # Accumulate mesh hits
+        if n_mesh_valid > 0:
+            tri_indices = m_tri_idx[m_tri_valid]
             for c in range(3):
-                m_colors_flat[:, c] = np.bincount(
-                    flat_idx_m, weights=m_colors[m_valid, c], minlength=mirror_size
-                )
-            mask = m_hits > 0
-            m_img_flat = m_img.reshape(-1, 3)
-            m_img_flat[mask] = (m_colors_flat[mask] / m_hits[mask, np.newaxis]).astype(np.float32)
-
-        mirror_images.append(m_img)
+                mesh_tri_colors[:, c] += np.bincount(tri_indices, weights=m_tri_colors[m_tri_valid, c], minlength=n_tris)
+            mesh_tri_hits += np.bincount(tri_indices, minlength=n_tris)
 
     # Normalize dome
-    dome_image = np.zeros((dome_h, dome_w, 3), dtype=np.float32)
-    mask = dome_hits_flat > 0
-    dome_image_flat = dome_image.reshape(-1, 3)
-    dome_image_flat[mask] = (dome_colors_flat[mask] / dome_hits_flat[mask, np.newaxis]).astype(np.float32)
+    dome_image = np.zeros((output_h, output_w, 3), dtype=np.float32)
+    mask = dome_hits > 0
+    dome_image.reshape(-1, 3)[mask] = (dome_colors[mask] / dome_hits[mask, np.newaxis]).astype(np.float32)
     dome_image = np.clip(dome_image, 0, 1)
 
-    print(f"Total dome hits: {np.sum(dome_hits_flat)}")
+    # Normalize mesh colors
+    mesh_face_colors = np.zeros((n_tris, 3), dtype=np.float32)
+    mask = mesh_tri_hits > 0
+    mesh_face_colors[mask] = (mesh_tri_colors[mask] / mesh_tri_hits[mask, np.newaxis]).astype(np.float32)
+    mesh_face_colors = np.clip(mesh_face_colors, 0, 1)
 
-    return dome_image, mirror_images
+    print(f"Total dome hits: {np.sum(dome_hits)}")
+    print(f"Total mesh hits: {np.sum(mesh_tri_hits)}")
+    if n_tris > 0:
+        colored_tris = np.sum(mesh_tri_hits > 0)
+        print(f"Triangles with color: {colored_tris}/{n_tris}")
+        if colored_tris > 0:
+            max_color = np.max(mesh_face_colors)
+            print(f"Max mesh color value: {max_color:.4f}")
+
+    return dome_image, mesh_face_colors
+
+
+# Backwards compatibility
+def compute_projection_vectorized(projectors=None, mirrors=None, dome=None, flat_mirrors=None, models=None):
+    """Legacy interface - uses global_config instead."""
+    dome_image, mesh_colors = compute_projection()
+    return dome_image, []

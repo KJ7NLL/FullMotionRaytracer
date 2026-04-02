@@ -1,110 +1,176 @@
+"""
+Configuration loader for raytracer.
+
+Parses config.yaml and creates scene objects and projectors.
+"""
+
 import yaml
 import numpy as np
-from models.dome import Dome
-from models.mirror_proj import MirrorProj
-from models.model_3d import Model3D
+import matplotlib.image as mpimg
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+from models.scene_object import Sphere, Plane, Mesh, SceneObject
+
+
+@dataclass
+class Projector:
+    """
+    Light source that projects an image into the scene.
+
+    Attributes:
+        name: Identifier
+        position: World position [x, y, z]
+        orientation: Direction vector (computed from target)
+        image_path: Path to projection image
+        throw_ratio: Projector throw ratio
+        image_aspect: Image aspect ratio (width/height)
+        vert_fov_rad: Vertical FOV in radians (computed)
+        image_data: Loaded image array
+        image_width: Image width in pixels
+        image_height: Image height in pixels
+    """
+    name: str = ""
+    position: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    orientation: np.ndarray = field(default_factory=lambda: np.array([0, 0, -1]))
+    image_path: str = ""
+    throw_ratio: float = 1.4
+    image_aspect: float = 1.7778
+    vert_fov_rad: float = 0.0
+    image_data: np.ndarray = field(default_factory=lambda: np.zeros((1, 1, 3)))
+    image_width: int = 1
+    image_height: int = 1
+
+    def __post_init__(self):
+        self.position = np.asarray(self.position, dtype=np.float64)
+        self.orientation = np.asarray(self.orientation, dtype=np.float64)
+        self.orientation = self.orientation / np.linalg.norm(self.orientation)
+
+        # Compute FOV from throw ratio
+        # throw_ratio = distance / image_width
+        # tan(vert_fov/2) = 1 / (2 * throw_ratio * aspect)
+        self.vert_fov_rad = 2.0 * np.arctan(1.0 / (2.0 * self.throw_ratio * self.image_aspect))
+
+        # Load image
+        if self.image_path:
+            try:
+                self.image_data = mpimg.imread(self.image_path)
+                self.image_height, self.image_width = self.image_data.shape[:2]
+                # Normalize to [0, 1] if loaded as uint8
+                if self.image_data.dtype == np.uint8:
+                    self.image_data = self.image_data.astype(np.float32) / 255.0
+                elif self.image_data.max() > 1.0:
+                    self.image_data = self.image_data.astype(np.float32) / 255.0
+            except Exception as e:
+                print(f"Warning: Could not load image {self.image_path}: {e}")
+                self.image_data = np.ones((100, 100, 3), dtype=np.float32)
+                self.image_height, self.image_width = 100, 100
+
 
 class Config:
-    def __init__(self, config_path='config.yaml'):
+    """
+    Configuration container.
+
+    Loads config.yaml and creates all scene objects and projectors.
+    """
+
+    def __init__(self, config_path: str = 'config.yaml'):
         self.config = self._load_config(config_path)
-        self.dome = self._create_dome()
+        self.objects = self._create_objects()
+        self.projectors = self._create_projectors()
         self.viewer_position = self._get_viewer_position()
-        self.mirror_projs = self._create_mirror_projs()
-        self.models = self._create_models()
-        self.sampling = self.config['sampling']
+        self.sampling = self.config.get('sampling', {})
         self.warp_generation = self.config.get('warp_generation', {})
 
-    def _get_viewer_position(self) -> np.ndarray:
-        """Get viewer position from config, defaulting to dome center."""
-        pos = self.config.get('viewer_position', [0.0, 0.0, 0.0])
-        return np.array(pos, dtype=float)
+        # Find dome object (for compatibility)
+        self.dome = None
+        for obj in self.objects:
+            if isinstance(obj, Sphere) and getattr(obj, 'inside', False):
+                self.dome = obj
+                break
 
-    def _load_config(self, config_path):
+    def _load_config(self, config_path: str) -> dict:
         with open(config_path, 'r') as f:
             return yaml.safe_load(f)
 
-    def _create_dome(self):
-        dome_config = self.config['dome']
-        return Dome(center=dome_config['center'], radius=dome_config['radius'])
+    def _get_viewer_position(self) -> np.ndarray:
+        pos = self.config.get('viewer_position', [0.0, 0.0, 0.0])
+        return np.array(pos, dtype=np.float64)
 
-    def _create_models(self) -> list:
-        """Create Model3D objects from config."""
-        models_config = self.config.get('models', [])
-        if not models_config:
-            return []
+    def _create_objects(self) -> List[SceneObject]:
+        """Create scene objects from config."""
+        objects = []
+        objects_config = self.config.get('objects', [])
 
-        models = []
-        for model_cfg in models_config:
-            model = Model3D(
-                path=model_cfg['path'],
-                position=np.array(model_cfg.get('position', [0.0, 0.0, 0.0])),
-                scale=float(model_cfg.get('scale', 1.0)),
-                rotation=np.array(model_cfg.get('rotation', [0.0, 0.0, 0.0]))
-            )
-            models.append(model)
-        return models
+        for obj_cfg in objects_config:
+            obj_type = obj_cfg.get('type', '').lower()
 
-    def _create_mirror_projs(self):
-        mirror_projs_list = []
-        for mp_config in self.config['mirror_projs']:
-            proj_cfg = mp_config['projector']
-            orient_cfg = proj_cfg.get('orientation_offset', {})
+            if obj_type == 'sphere':
+                obj = Sphere(
+                    name=obj_cfg.get('name', ''),
+                    position=np.array(obj_cfg.get('position', [0, 0, 0])),
+                    radius=float(obj_cfg.get('radius', 1.0)),
+                    reflectivity=float(obj_cfg.get('reflectivity', 0.5)),
+                    inside=bool(obj_cfg.get('inside', False))
+                )
+                objects.append(obj)
 
-            orientation_mode = orient_cfg.get('mode', 'fov_fraction')
-            orientation_amount = float(orient_cfg.get('amount', 0.5))
-            orientation_sign = orient_cfg.get('sign', 'down')
+            elif obj_type == 'plane':
+                obj = Plane(
+                    name=obj_cfg.get('name', ''),
+                    position=np.array(obj_cfg.get('position', [0, 0, 0])),
+                    normal=np.array(obj_cfg.get('normal', [0, 0, 1])),
+                    size=tuple(obj_cfg.get('size', [1.0, 1.0])),
+                    rotation=np.array(obj_cfg.get('rotation', [0, 0, 0])),
+                    reflectivity=float(obj_cfg.get('reflectivity', 0.5))
+                )
+                objects.append(obj)
 
-            mirror_cfg = mp_config['mirror']
-            mirror_pos = mirror_cfg.get('position', [3.0, 0.0])
+            elif obj_type == 'mesh':
+                obj = Mesh(
+                    name=obj_cfg.get('name', ''),
+                    path=obj_cfg.get('path', ''),
+                    position=np.array(obj_cfg.get('position', [0, 0, 0])),
+                    scale=float(obj_cfg.get('scale', 1.0)),
+                    rotation=np.array(obj_cfg.get('rotation', [0, 0, 0])),
+                    reflectivity=float(obj_cfg.get('reflectivity', 0.5))
+                )
+                objects.append(obj)
 
-            # Support vert_fov_rad, vert_fov_ratio, or throw_ratio
-            image_aspect = float(proj_cfg['image_aspect'])
-            if 'vert_fov_rad' in proj_cfg:
-                vert_fov_rad = float(proj_cfg['vert_fov_rad'])
-            elif 'vert_fov_ratio' in proj_cfg:
-                vert_fov_rad = 2.0 * np.arctan(float(proj_cfg['vert_fov_ratio']))
-            elif 'throw_ratio' in proj_cfg:
-                # throw_ratio = distance / image_width
-                # tan(vert_fov/2) = 1 / (2 * throw_ratio * aspect)
-                throw_ratio = float(proj_cfg['throw_ratio'])
-                vert_fov_rad = 2.0 * np.arctan(1.0 / (2.0 * throw_ratio * image_aspect))
             else:
-                raise ValueError("Projector config must specify vert_fov_rad, vert_fov_ratio, or throw_ratio")
+                print(f"Warning: Unknown object type '{obj_type}'")
 
-            mirror_proj_instance = MirrorProj(
-                dome=self.dome,
-                projector_image_path=proj_cfg['image_path'],
-                projector_vert_fov_rad=vert_fov_rad,
-                projector_image_aspect=proj_cfg['image_aspect'],
-                projector_ring_radius=mp_config['projector_ring_radius'],
-                mirror_radius=mirror_cfg['radius'],
-                mirror_azimuth_deg=mirror_cfg['azimuth_deg'],
-                mirror_pitch_deg=mirror_cfg['pitch_deg'],
-                mirror_yaw_deg=mirror_cfg['yaw_deg'],
-                mirror_roll_deg=mirror_cfg['roll_deg'],
-                mirror_position_x=float(mirror_pos[0]),
-                mirror_position_z=float(mirror_pos[1]),
-                orientation_mode=orientation_mode,
-                orientation_amount=orientation_amount,
-                orientation_sign=orientation_sign
+        return objects
+
+    def _create_projectors(self) -> List[Projector]:
+        """Create projectors from config."""
+        projectors = []
+        proj_configs = self.config.get('projectors', [])
+
+        for proj_cfg in proj_configs:
+            position = np.array(proj_cfg.get('position', [0, 0, 0]))
+
+            # Compute orientation from target if provided
+            if 'target' in proj_cfg:
+                target = np.array(proj_cfg['target'])
+                orientation = target - position
+            elif 'orientation' in proj_cfg:
+                orientation = np.array(proj_cfg['orientation'])
+            else:
+                orientation = np.array([0, 0, -1])
+
+            proj = Projector(
+                name=proj_cfg.get('name', ''),
+                position=position,
+                orientation=orientation,
+                image_path=proj_cfg.get('image_path', ''),
+                throw_ratio=float(proj_cfg.get('throw_ratio', 1.4)),
+                image_aspect=float(proj_cfg.get('image_aspect', 1.7778))
             )
-            mirror_projs_list.append(mirror_proj_instance)
-        return mirror_projs_list
+            projectors.append(proj)
+
+        return projectors
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+# Global config instance
 global_config = Config()

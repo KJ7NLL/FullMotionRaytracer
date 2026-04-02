@@ -1,20 +1,80 @@
-dome:
-  center: [0.0, 0.0, 0.0]
-  radius: 1.25
+# Scene objects - all independent, checked for ray intersection
+objects:
+  # The dome (sphere hit from inside)
+  - type: sphere
+    name: dome
+    position: [0.0, 0.0, 0.0]
+    radius: 1.25
+    reflectivity: 0.00
+    inside: true
 
-# Viewer position inside the dome (for off-center viewing correction)
-# Coordinates relative to dome center: [x, y, z]
-# Default [0, 0, 0] places viewer at dome center
+  # Spherical mirrors
+  - type: sphere
+    name: mirror_1
+    position: [0.537, 0.31, 0.0]  # azimuth 30 deg, radial 0.62
+    radius: 0.15
+    reflectivity: 1.0
+
+  - type: sphere
+    name: mirror_2
+    position: [-0.537, 0.31, 0.0]  # azimuth 150 deg
+    radius: 0.15
+    reflectivity: 1.0
+
+  - type: sphere
+    name: mirror_3
+    position: [0.0, -0.62, 0.0]  # azimuth 270 deg
+    radius: 0.15
+    reflectivity: 1.0
+
+  # 3D model (motion rig)
+  # Raw mesh z is around -4, so position z=4.1 puts it at world z≈0.1 (just above projector plane)
+  - type: mesh
+    name: motion_rig
+    path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
+    position: [0.0, 0.0, 4.1]
+    scale: 1.0
+    rotation: [0.0, 0.0, 180.0]
+    reflectivity: 0.0
+
+# Light sources (projectors)
+projectors:
+  - name: projector_1
+    position: [1.082, 0.625, 0.0]  # ring radius 1.25, azimuth 30 deg
+    target: [0.537, 0.31, 0.0]  # aims at mirror_1
+    image_path: warped_output/warped_projector_0.png
+    throw_ratio: 1.4
+    image_aspect: 1.7777777778
+
+  - name: projector_2
+    position: [-1.082, 0.625, 0.0]  # azimuth 150 deg
+    target: [-0.537, 0.31, 0.0]
+    image_path: warped_output/warped_projector_1.png
+    throw_ratio: 1.4
+    image_aspect: 1.7777777778
+
+  - name: projector_3
+    position: [0.0, -1.25, 0.0]  # azimuth 270 deg
+    target: [0.0, -0.62, 0.0]
+    image_path: warped_output/warped_projector_2.png
+    throw_ratio: 1.4
+    image_aspect: 1.7777777778
+
+# Viewer position inside the dome
 viewer_position: [-0.5, 0.0, 0.44]
 
+# Sampling and rendering settings
 sampling:
-  projector_rays_u_samples: 4096
-  projector_rays_v_samples: 4096
-  dome_img_width: 4096
-  dome_img_height: 4096
-  projector_image_aspect: 1.7777777778
-  mirror_tex_width: 1024
-  mirror_tex_height: 1024
+  # Ray sampling (reduce for faster renders)
+  projector_rays_u_samples: 1024
+  projector_rays_v_samples: 1024
+
+  # Output resolution
+  dome_img_width: 2048
+  dome_img_height: 2048
+
+  # Raytracing settings
+  max_bounces: 8
 
   # Visualization parameters
   camera_fov_deg: 60.0
@@ -27,7 +87,7 @@ sampling:
   fov_line_width: 2.0
   debug_ray_line_width: 3.0
   camera_radius_scale: 0.8
-  debug_ray_projector_idx: 0 # Projector index for debug rays (0-indexed)
+  debug_ray_projector_idx: 0
   debug_ray_samples:
     - [0.0, 0.0]
     - [0.8, 0.8]
@@ -40,77 +100,7 @@ warp_generation:
   projector_width: 1920
   projector_height: 1080
   camera_fov_horizontal_deg: 120
-  camera_aspect: 1 # square source images
+  camera_aspect: 1
   camera_pitch_deg: 20
-  dome_overlap_resolution: 2048  # resolution for overlap detection grid
+  dome_overlap_resolution: 2048
   output_dir: warp_maps
-
-# 3D models to display in the scene
-# Each model has a path (OBJ file), position [x, y, z], scale, and rotation [roll, pitch, yaw] in degrees
-models:
-#   - path: /home/zeke/Documents/f-22 liveries/cockpit/edge of cockpit.obj
-#     position: [0.0, 0.1, 0.0]
-#     scale: 1.0
-#     rotation: [90.0, 0.0, 180]  # rotate 90 deg around X to convert Y-up to Z-up
-  - path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
-    position: [0.0, 0.0, -4.005]
-    scale: 1.0
-    rotation: [0, 0.0, 180]
-mirror_projs:
-  - projector_ring_radius: 1.25
-    projector:
-      image_path: warped_output/warped_projector_0.png
-      # throw_ratio = distance / image_width
-      throw_ratio: 1.4
-      image_aspect: 1.7777777778
-      orientation_offset:
-        # Mode options:
-        #   `centered` aligns the projector to point directly at it's mirror's center
-        #   `degrees` rotates projector in specified direction (sign) by `amount` degrees
-        #   `fov_fraction` rotates the projector by `amount` fraction of the projector's
-        #   vertical field of view in `sign` direction
-        mode: centered
-        amount: 0.5
-        sign: up
-    mirror:
-      # Position in projector-aligned coordinates:
-      #   x: radial distance from dome center (along azimuth direction)
-      #   z: vertical offset (up/down)
-      position: [0.62, 0.0]
-      radius: 0.15
-      azimuth_deg: 30
-      pitch_deg: 0.0
-      yaw_deg: 0
-      roll_deg: 0.0
-  - projector_ring_radius: 1.25
-    projector:
-      image_path: warped_output/warped_projector_1.png
-      throw_ratio: 1.4
-      image_aspect: 1.7777777778
-      orientation_offset:
-        mode: centered
-        amount: 0.5
-        sign: up
-    mirror:
-      position: [0.62, 0.0]
-      radius: 0.15
-      azimuth_deg: 150.0
-      pitch_deg: 0.0
-      yaw_deg: 0
-      roll_deg: 0.0
-  - projector_ring_radius: 1.25
-    projector:
-      image_path: warped_output/warped_projector_2.png
-      throw_ratio: 1.4
-      image_aspect: 1.7777777778
-      orientation_offset:
-        mode: centered
-        amount: 0.5
-        sign: up
-    mirror:
-      position: [0.62, 0.0]
-      radius: 0.15
-      azimuth_deg: 270.0
-      pitch_deg: 0.0
-      yaw_deg: 0
-      roll_deg: 0.0
