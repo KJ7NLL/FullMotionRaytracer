@@ -19,6 +19,7 @@ class Model3D:
         position: World position [x, y, z]
         scale: Uniform scale factor
         rotation: Euler angles [roll, pitch, yaw] in degrees
+        reflectivity: 0.0 = diffuse, 1.0 = perfect mirror
         vertices: Nx3 array of vertex positions
         normals: Nx3 array of vertex normals
         faces: Mx3 array of face indices (triangulated)
@@ -30,6 +31,7 @@ class Model3D:
     position: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
     scale: float = 1.0
     rotation: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
+    reflectivity: float = 0.5
     vertices: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     normals: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     faces: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), dtype=np.int32))

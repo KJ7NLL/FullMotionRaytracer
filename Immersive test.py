@@ -33,8 +33,7 @@ tuning_state = {
     'last_config_hash': None,
     'texture_needs_update': False,
     'current_dome_texture': None,
-    'saved_state': {},
-    'last_check_time': 0.0
+    'saved_state': {}
 }
 
 
@@ -45,40 +44,90 @@ def initialize_scene_objects():
     Derives azimuth/distance from position and computes orientation
     using the standard angle-based system for planes and projectors.
     """
+    # Reload config to get correct normal/orientation values before they were overwritten by __post_init__
+    with open('config.yaml', 'r') as f:
+        config_dict = yaml.safe_load(f)
+
     # Initialize planes
     for plane in global_config.objects:
         if not isinstance(plane, Plane):
             continue
+
+        # Reload position and normal from config (they may have been overwritten by __post_init__)
+        for obj_cfg in config_dict.get('objects', []):
+            if obj_cfg.get('name') == plane.name:
+                if 'position' in obj_cfg:
+                    plane.position = np.array(obj_cfg['position'], dtype=np.float64)
+                if 'normal' in obj_cfg:
+                    plane.normal = np.array(obj_cfg['normal'], dtype=np.float64)
+                    plane.normal = plane.normal / np.linalg.norm(plane.normal)
+                break
 
         # Derive position parameters
         if not hasattr(plane, 'azimuth') or not hasattr(plane, 'distance'):
             plane.distance = np.sqrt(plane.position[0]**2 + plane.position[1]**2)
             plane.azimuth = np.degrees(np.arctan2(plane.position[1], plane.position[0]))
 
-        # Initialize orientation angles
+        # Derive orientation angles from normal vector
         if not hasattr(plane, 'local_pitch'):
-            plane.local_pitch = 0.0
-        if not hasattr(plane, 'local_yaw'):
-            plane.local_yaw = 0.0
-        if not hasattr(plane, 'local_roll'):
+            normal = plane.normal / np.linalg.norm(plane.normal)
+
+            plane.local_pitch = np.degrees(np.arcsin(np.clip(normal[2], -1.0, 1.0)))
+
+            azimuth_rad = np.radians(plane.azimuth)
+            radial_inward = np.array([-np.cos(azimuth_rad), -np.sin(azimuth_rad)])
+
+            if abs(np.cos(np.radians(plane.local_pitch))) > 0.01:
+                normal_xy = normal[0:2] / np.cos(np.radians(plane.local_pitch))
+                normal_xy = normal_xy / (np.linalg.norm(normal_xy) + 1e-10)
+
+                dot = np.clip(np.dot(radial_inward, normal_xy), -1.0, 1.0)
+                cross_z = radial_inward[0] * normal_xy[1] - radial_inward[1] * normal_xy[0]
+                plane.local_yaw = np.degrees(np.arctan2(cross_z, dot))
+            else:
+                plane.local_yaw = 0.0
+
             plane.local_roll = 0.0
 
-        # Compute orientation from angles
+        # Compute orientation from angles (to set u_axis and v_axis)
         update_plane_orientation(plane)
 
     # Initialize projectors
     for proj in global_config.projectors:
+        # Reload position and orientation from config
+        for proj_cfg in config_dict.get('projectors', []):
+            if proj_cfg.get('name') == proj.name:
+                if 'position' in proj_cfg:
+                    proj.position = np.array(proj_cfg['position'], dtype=np.float64)
+                if 'orientation' in proj_cfg:
+                    proj.orientation = np.array(proj_cfg['orientation'], dtype=np.float64)
+                    proj.orientation = proj.orientation / np.linalg.norm(proj.orientation)
+                break
+
         # Derive position parameters
         if not hasattr(proj, 'azimuth') or not hasattr(proj, 'distance'):
             proj.distance = np.sqrt(proj.position[0]**2 + proj.position[1]**2)
             proj.azimuth = np.degrees(np.arctan2(proj.position[1], proj.position[0]))
 
-        # Initialize orientation angles
+        # Initialize orientation angles from existing orientation vector
         if not hasattr(proj, 'pitch'):
-            proj.pitch = 0.0
-        if not hasattr(proj, 'local_yaw'):
-            proj.local_yaw = 0.0
-        if not hasattr(proj, 'roll'):
+            orientation = proj.orientation / np.linalg.norm(proj.orientation)
+
+            proj.pitch = np.degrees(np.arcsin(np.clip(orientation[2], -1.0, 1.0)))
+
+            azimuth_rad = np.radians(proj.azimuth)
+            radial_inward = np.array([-np.cos(azimuth_rad), -np.sin(azimuth_rad)])
+
+            if abs(np.cos(np.radians(proj.pitch))) > 0.01:
+                orientation_xy = orientation[0:2] / np.cos(np.radians(proj.pitch))
+                orientation_xy = orientation_xy / (np.linalg.norm(orientation_xy) + 1e-10)
+
+                dot = np.clip(np.dot(radial_inward, orientation_xy), -1.0, 1.0)
+                cross_z = radial_inward[0] * orientation_xy[1] - radial_inward[1] * orientation_xy[0]
+                proj.local_yaw = np.degrees(np.arctan2(cross_z, dot))
+            else:
+                proj.local_yaw = 0.0
+
             proj.roll = 0.0
 
         # Compute orientation from angles
@@ -89,6 +138,15 @@ def initialize_scene_objects():
     for sphere in global_config.objects:
         if not isinstance(sphere, Sphere) or sphere.inside:
             continue
+
+        # Reload position from config
+        for obj_cfg in config_dict.get('objects', []):
+            if obj_cfg.get('name') == sphere.name:
+                if 'position' in obj_cfg:
+                    sphere.position = np.array(obj_cfg['position'], dtype=np.float64)
+                if 'radius' in obj_cfg:
+                    sphere.radius = float(obj_cfg['radius'])
+                break
 
         if not hasattr(sphere, 'azimuth') or not hasattr(sphere, 'distance'):
             sphere.distance = np.sqrt(sphere.position[0]**2 + sphere.position[1]**2)
@@ -125,6 +183,8 @@ def get_config_hash():
 
 def recompute_scene():
     """Recompute raytracing with current config (low resolution for tuning)."""
+    import visualizer
+    visualizer.invalidate_ray_cache()
     print("Recomputing scene...")
 
     # Save original resolution
@@ -165,21 +225,16 @@ def recompute_scene():
         global_config.sampling['projector_rays_v_samples'] = orig_proj_v
 
 
-def idle_callback():
-    """GLUT idle callback - check for config changes (throttled)."""
+def timer_callback(value):
+    """GLUT timer callback - check for config changes periodically."""
     from OpenGL.GL import glBindTexture, glTexImage2D, GL_TEXTURE_2D, GL_RGB, GL_UNSIGNED_BYTE
-    from OpenGL.GLUT import glutPostRedisplay
+    from OpenGL.GLUT import glutPostRedisplay, glutTimerFunc
     import visualizer
 
-    # Throttle config hash check to every 200ms
-    current_time = time.perf_counter()
-    if current_time - tuning_state['last_check_time'] > 0.2:
-        tuning_state['last_check_time'] = current_time
-
-        current_hash = get_config_hash()
-        if current_hash != tuning_state['last_config_hash']:
-            tuning_state['last_config_hash'] = current_hash
-            recompute_scene()
+    current_hash = get_config_hash()
+    if current_hash != tuning_state['last_config_hash']:
+        tuning_state['last_config_hash'] = current_hash
+        recompute_scene()
 
     if tuning_state['texture_needs_update'] and tuning_state['current_dome_texture'] is not None:
         glBindTexture(GL_TEXTURE_2D, visualizer.texture_id)
@@ -188,6 +243,9 @@ def idle_callback():
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture_flipped)
         tuning_state['texture_needs_update'] = False
         glutPostRedisplay()
+
+    # Reschedule timer (200ms interval)
+    glutTimerFunc(200, timer_callback, 0)
 
 
 def create_slider_with_entry(parent, label_text, initial_value, from_val, to_val, resolution,
@@ -652,7 +710,7 @@ def run_tuning_mode():
     from OpenGL.GLUT import (glutInit, glutInitDisplayMode, glutInitWindowSize,
                               glutCreateWindow, glutDisplayFunc, glutReshapeFunc,
                               glutMouseFunc, glutMotionFunc, glutKeyboardFunc,
-                              glutSpecialFunc, glutIdleFunc, glutMainLoop,
+                              glutSpecialFunc, glutTimerFunc, glutMainLoop,
                               GLUT_DOUBLE, GLUT_RGB, GLUT_DEPTH)
     import visualizer
     from input_handler import InputHandler
@@ -734,7 +792,7 @@ def run_tuning_mode():
     glutMotionFunc(visualizer.input_handler.motion)
     glutKeyboardFunc(visualizer.input_handler.keyboard)
     glutSpecialFunc(visualizer.input_handler.special_keyboard)
-    glutIdleFunc(idle_callback)
+    glutTimerFunc(200, timer_callback, 0)
 
     print("Starting tuner thread...")
     tuner_thread = threading.Thread(target=create_tuner_window, daemon=True)

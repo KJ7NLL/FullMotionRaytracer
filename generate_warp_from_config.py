@@ -92,6 +92,8 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
     """
     Trace ray from projector pixel through scene to dome.
 
+    Only returns valid dome hit if ray bounced off at least one spherical mirror.
+
     Args:
         proj_pixel_u: Projector pixel u coordinate [0, 1]
         proj_pixel_v: Projector pixel v coordinate [0, 1]
@@ -100,7 +102,7 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
         dome: Dome sphere object
 
     Returns:
-        dome_point: 3D point on dome (or None if no hit)
+        dome_point: 3D point on dome (or None if no hit or no spherical mirror bounce)
     """
     # Convert pixel coords to NDC [-1, 1]
     ndc_u = proj_pixel_u * 2.0 - 1.0
@@ -124,6 +126,9 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
     ray_dir = ray_dir / np.linalg.norm(ray_dir)
 
     ray_origin = projector.position.copy()
+
+    # Track whether we've bounced off a spherical mirror
+    hit_spherical_mirror = False
 
     # Trace through scene with bounces
     max_bounces = 10
@@ -157,18 +162,24 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
 
         # If dome is closer than any object, we hit dome
         if t_dome < closest_t:
-            return dome_point
+            # Only return dome point if we bounced off a spherical mirror
+            if hit_spherical_mirror:
+                return dome_point
+            else:
+                return None
 
         # If no object hit, no dome hit
         if closest_t == np.inf:
             return None
 
-        # Hit an object - reflect and continue
+        # Hit an object - check if it's a spherical mirror
         if isinstance(closest_obj, Sphere):
+            hit_spherical_mirror = True
             normal = (closest_point - closest_obj.position) / closest_obj.radius
         elif isinstance(closest_obj, Plane):
             normal = closest_obj.normal
 
+        # Reflect and continue
         ray_dir = reflect_ray(ray_dir, normal)
         ray_origin = closest_point + ray_dir * 0.001  # Offset to avoid self-intersection
 

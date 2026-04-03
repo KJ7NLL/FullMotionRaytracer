@@ -1,0 +1,54 @@
+dome:
+  center: [0.0, 0.0, 0.0]
+  radius: 2.5
+
+viewer_position: [0.0, 0.0, 3.0]
+
+sampling:
+  projector_rays_u_samples: 100
+  projector_rays_v_samples: 100
+  dome_img_width: 200
+  dome_img_height: 200
+  projector_image_aspect: 1.7777777778
+  mirror_tex_width: 64
+  mirror_tex_height: 32
+  camera_fov_deg: 60.0
+  camera_near: 0.1
+  camera_far: 100.0
+  window_size_w: 800
+  window_size_h: 600
+  projector_marker_size: 8.0
+  projector_label_offset_z: 0.5
+  fov_line_width: 2.0
+  debug_ray_line_width: 3.0
+  camera_radius_scale: 0.8
+  debug_ray_projector_idx: 0
+  debug_ray_samples:
+    - [0.0, 0.0]
+    - [0.5, 0.5]
+    - [-0.5, 0.5]
+
+mirror_projs:
+  - projector_ring_radius: 1.5
+    projector:
+      image_path: warped_output/warped_projector_0.png
+      throw_ratio: 0.634
+      image_aspect: 1.7777777778
+      orientation_offset:
+        mode: centered
+        amount: 0.5
+        sign: up
+    flat_mirror:
+      position: [1.0, 0.0]
+      size: [0.4, 0.3]
+      azimuth_deg: 0.0
+      pitch_deg: 0.0
+      yaw_deg: 45.0
+      roll_deg: 0.0
+    mirror:
+      position: [0.62, 0.0]
+      radius: 0.15
+      azimuth_deg: 0.0
+      pitch_deg: 0.0
+      yaw_deg: 0
+      roll_deg: 0.0

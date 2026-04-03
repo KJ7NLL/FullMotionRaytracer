@@ -21,6 +21,10 @@ first_draw = True
 debug_rays = True
 debug_rays_enabled = True
 
+# Cache for debug ray paths
+_cached_ray_paths = None
+_cached_ray_hash = None
+
 # Scene globals (set in run_visualization)
 _projectors: list[Projector] = None
 _mirrors: list[Mirror] = None
@@ -38,6 +42,188 @@ def toggle_debug_rays():
     from OpenGL.GLUT import glutPostRedisplay
     glutPostRedisplay()
     print(f"Debug rays: {'ON' if debug_rays_enabled else 'OFF'}")
+
+
+def invalidate_ray_cache():
+    """Invalidate the debug ray cache (call when scene changes)."""
+    global _cached_ray_hash
+    _cached_ray_hash = None
+
+
+def _compute_scene_hash():
+    """Compute hash of scene geometry for cache invalidation."""
+    import hashlib
+    h = hashlib.md5()
+
+    for proj in _projectors:
+        h.update(proj.position.tobytes())
+        h.update(proj.orientation.tobytes())
+        if hasattr(proj, 'u_axis'):
+            h.update(proj.u_axis.tobytes())
+
+    for plane in _planes:
+        h.update(plane.position.tobytes())
+        h.update(plane.normal.tobytes())
+
+    for mirror in _mirrors:
+        h.update(mirror.position.tobytes())
+        h.update(np.array([mirror.radius]).tobytes())
+
+    return h.hexdigest()
+
+
+def _compute_debug_ray_paths():
+    """Compute debug ray paths and return list of segments to draw."""
+    segments = []  # list of (start, end, color)
+    spots = []     # list of (pos,) for deposit spots
+
+    if not _projectors:
+        return segments, spots
+
+    i = min(global_config.sampling.get('debug_ray_projector_idx', 0), len(_projectors) - 1)
+    projector = _projectors[i]
+
+    proj_pos = projector.position
+    central_dir = normalize(projector.orientation)
+    u = normalize(projector.u_axis)
+    v = normalize(projector.v_axis)
+    fov_rad = projector.vert_fov_rad / 2
+    aspect_ratio = projector.image_aspect
+
+    samples = global_config.sampling.get('debug_ray_samples', [[0, 0]])
+
+    bounce_colors = [
+        (0.0, 1.0, 0.0),  # green
+        (1.0, 1.0, 0.0),  # yellow
+        (1.0, 0.5, 0.0),  # orange
+        (1.0, 0.0, 0.0),  # red
+        (1.0, 0.0, 1.0),  # magenta
+    ]
+
+    for su, sv in samples:
+        dx = su * np.tan(fov_rad) * aspect_ratio
+        dy = sv * np.tan(fov_rad)
+        local_dir = central_dir + dx * u + dy * v
+        ray_dir = normalize(local_dir)
+
+        ray_origin = proj_pos.copy()
+        ray_direction = ray_dir.copy()
+        ray_intensity = 1.0
+
+        max_bounces = global_config.sampling.get('max_bounces', 8)
+
+        for bounce in range(max_bounces):
+            ray = Ray(ray_origin, ray_direction)
+
+            closest_t = float('inf')
+            closest_hit = None
+            closest_normal = None
+            hit_type = None
+            hit_reflectivity = 0.0
+
+            # Check planes
+            for plane in _planes:
+                half_w = plane.size[0] / 2
+                half_h = plane.size[1] / 2
+                result = ray_plane_intersect(ray, plane.position, plane.normal, half_w, half_h, plane.u_axis, plane.v_axis)
+                if result is not None:
+                    t, hit_pos, normal = result
+                    if t > 0 and t < closest_t:
+                        closest_t = t
+                        closest_hit = hit_pos
+                        closest_normal = normal
+                        hit_reflectivity = plane.reflectivity
+                        hit_type = 'plane'
+
+            # Check spherical mirrors
+            for mirror in _mirrors:
+                mirror_hit = ray_sphere_intersect(ray, mirror.position, mirror.radius)
+                if mirror_hit is not None:
+                    t_m, hit_pos = mirror_hit
+                    n = normalize(hit_pos - mirror.position)
+                    if np.dot(ray.direction, n) < 0 and t_m < closest_t:
+                        closest_t = t_m
+                        closest_hit = hit_pos
+                        closest_normal = n
+                        hit_reflectivity = mirror.reflectivity
+                        hit_type = 'sphere'
+
+            # Check meshes
+            for model in _models:
+                for face in model.faces:
+                    v0 = model.vertices[face[0]]
+                    v1 = model.vertices[face[1]]
+                    v2 = model.vertices[face[2]]
+
+                    edge1 = v1 - v0
+                    edge2 = v2 - v0
+                    h = np.cross(ray.direction, edge2)
+                    a = np.dot(edge1, h)
+
+                    if abs(a) < 1e-8:
+                        continue
+
+                    f = 1.0 / a
+                    s = ray.origin - v0
+                    u_bary = f * np.dot(s, h)
+
+                    if u_bary < 0.0 or u_bary > 1.0:
+                        continue
+
+                    q = np.cross(s, edge1)
+                    v_bary = f * np.dot(ray.direction, q)
+
+                    if v_bary < 0.0 or u_bary + v_bary > 1.0:
+                        continue
+
+                    t_mesh = f * np.dot(edge2, q)
+
+                    if t_mesh > 0 and t_mesh < closest_t:
+                        closest_t = t_mesh
+                        closest_hit = ray.origin + ray.direction * t_mesh
+                        face_normal = normalize(np.cross(edge1, edge2))
+                        if np.dot(ray.direction, face_normal) > 0:
+                            closest_normal = -face_normal
+                        else:
+                            closest_normal = face_normal
+                        hit_reflectivity = model.reflectivity
+                        hit_type = 'mesh'
+
+            # Check dome
+            dome_hit = ray_sphere_intersect(ray, _dome.center, _dome.radius)
+            if dome_hit is not None:
+                t_d, hit_pos = dome_hit
+                n = normalize(hit_pos - _dome.center)
+                if np.dot(ray.direction, n) > 0 and t_d < closest_t:
+                    closest_t = t_d
+                    closest_hit = hit_pos
+                    closest_normal = n
+                    hit_reflectivity = _dome.reflectivity
+                    hit_type = 'dome'
+
+            if closest_hit is None:
+                break
+
+            # Store segment
+            color_idx = min(bounce, len(bounce_colors) - 1)
+            base_color = bounce_colors[color_idx]
+            color = (base_color[0] * ray_intensity, base_color[1] * ray_intensity, base_color[2] * ray_intensity)
+            segments.append((ray_origin.copy(), closest_hit.copy(), color))
+
+            # Store deposit spot
+            deposit = (1.0 - hit_reflectivity) * ray_intensity
+            if deposit > 0.1:
+                spots.append(closest_hit.copy())
+
+            ray_intensity *= hit_reflectivity
+
+            if hit_type == 'dome' or hit_reflectivity < 0.01 or ray_intensity < 0.01:
+                break
+
+            ray_direction = reflect(ray_direction, closest_normal)
+            ray_origin = closest_hit + closest_normal * 0.001
+
+    return segments, spots
 
 
 def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
@@ -309,7 +495,7 @@ def display():
             glVertex3fv(corners[(j + 1) % 4])
     glEnd()
 
-    glColor3f(0.0, 1.0, 0.0)
+    glColor3f(1.0, 1.0, 1.0)
     glLineWidth(3.0)
     glBegin(GL_LINES)
     for projector in _projectors:
@@ -327,180 +513,45 @@ def display():
     glLineWidth(1.0)
     glEnable(GL_TEXTURE_2D)
 
-    # Debug: Draw ray paths from selected projector
+    # Debug: Draw ray paths from selected projector (cached)
     if debug_rays and debug_rays_enabled and len(_projectors) > 0:
-        global first_draw
-        i = min(global_config.sampling.get('debug_ray_projector_idx', 0), len(_projectors) - 1)
-        projector = _projectors[i]
+        global first_draw, _cached_ray_paths, _cached_ray_hash
 
-        proj_pos = projector.position
-        central_dir = normalize(projector.orientation)
-        u = normalize(projector.u_axis)
-        v = normalize(projector.v_axis)
-        fov_rad = projector.vert_fov_rad / 2
-        aspect_ratio = projector.image_aspect
+        # Check if cache needs update
+        current_hash = _compute_scene_hash()
+        if current_hash != _cached_ray_hash:
+            _cached_ray_paths = _compute_debug_ray_paths()
+            _cached_ray_hash = current_hash
+            if first_draw:
+                first_draw = False
 
-        samples = global_config.sampling.get('debug_ray_samples', [[0, 0]])
+        # Draw cached segments
+        segments, spots = _cached_ray_paths
 
         glDisable(GL_TEXTURE_2D)
         glDisable(GL_BLEND)
         glLineWidth(global_config.sampling.get('debug_ray_line_width', 2.0))
 
-        bounce_colors = [
-            (0.0, 1.0, 0.0),  # green - first bounce
-            (1.0, 1.0, 0.0),  # yellow - second bounce
-            (1.0, 0.5, 0.0),  # orange - third bounce
-            (1.0, 0.0, 0.0),  # red - fourth bounce
-            (1.0, 0.0, 1.0),  # magenta - fifth+
-        ]
+        glBegin(GL_LINES)
+        for start, end, color in segments:
+            glColor3f(color[0], color[1], color[2])
+            glVertex3fv(start)
+            glVertex3fv(end)
+        glEnd()
 
-        for su, sv in samples:
-            dx = su * np.tan(fov_rad) * aspect_ratio
-            dy = sv * np.tan(fov_rad)
-            local_dir = central_dir + dx * u + dy * v
-            ray_dir = normalize(local_dir)
-
-            ray_origin = proj_pos.copy()
-            ray_direction = ray_dir.copy()
-            ray_intensity = 1.0
-
-            max_bounces = global_config.sampling.get('max_bounces', 8)
-
-            for bounce in range(max_bounces):
-                ray = Ray(ray_origin, ray_direction)
-
-                # Find closest hit (planes, spherical mirrors, or dome)
-                closest_t = float('inf')
-                closest_hit = None
-                closest_normal = None
-                hit_type = None
-
-                hit_reflectivity = 0.0
-
-                # Check planes
-                for plane in _planes:
-                    half_w = plane.size[0] / 2
-                    half_h = plane.size[1] / 2
-                    result = ray_plane_intersect(ray, plane.position, plane.normal, half_w, half_h, plane.u_axis, plane.v_axis)
-                    if result is not None:
-                        t, hit_pos, normal = result
-                        if t > 0 and t < closest_t:
-                            closest_t = t
-                            closest_hit = hit_pos
-                            closest_normal = normal
-                            hit_reflectivity = plane.reflectivity
-                            hit_type = 'plane'
-
-                # Check spherical mirrors
-                for mirror in _mirrors:
-                    mirror_hit = ray_sphere_intersect(ray, mirror.position, mirror.radius)
-                    if mirror_hit is not None:
-                        t_m, hit_pos = mirror_hit
-                        n = normalize(hit_pos - mirror.position)
-                        if np.dot(ray.direction, n) < 0 and t_m < closest_t:
-                            closest_t = t_m
-                            closest_hit = hit_pos
-                            closest_normal = n
-                            hit_reflectivity = mirror.reflectivity
-                            hit_type = 'sphere'
-
-                # Check meshes
-                for model in _models:
-                    for face in model.faces:
-                        v0 = model.vertices[face[0]]
-                        v1 = model.vertices[face[1]]
-                        v2 = model.vertices[face[2]]
-
-                        edge1 = v1 - v0
-                        edge2 = v2 - v0
-                        h = np.cross(ray.direction, edge2)
-                        a = np.dot(edge1, h)
-
-                        if abs(a) < 1e-8:
-                            continue
-
-                        f = 1.0 / a
-                        s = ray.origin - v0
-                        u = f * np.dot(s, h)
-
-                        if u < 0.0 or u > 1.0:
-                            continue
-
-                        q = np.cross(s, edge1)
-                        v = f * np.dot(ray.direction, q)
-
-                        if v < 0.0 or u + v > 1.0:
-                            continue
-
-                        t_mesh = f * np.dot(edge2, q)
-
-                        if t_mesh > 0 and t_mesh < closest_t:
-                            closest_t = t_mesh
-                            closest_hit = ray.origin + ray.direction * t_mesh
-                            face_normal = normalize(np.cross(edge1, edge2))
-                            if np.dot(ray.direction, face_normal) > 0:
-                                closest_normal = -face_normal
-                            else:
-                                closest_normal = face_normal
-                            hit_reflectivity = model.reflectivity
-                            hit_type = 'mesh'
-
-                # Check dome (only if inside)
-                dome_hit = ray_sphere_intersect(ray, _dome.center, _dome.radius)
-                if dome_hit is not None:
-                    t_d, hit_pos = dome_hit
-                    n = normalize(hit_pos - _dome.center)
-                    if np.dot(ray.direction, n) > 0 and t_d < closest_t:
-                        closest_t = t_d
-                        closest_hit = hit_pos
-                        closest_normal = n
-                        hit_reflectivity = _dome.reflectivity
-                        hit_type = 'dome'
-
-                if closest_hit is None:
-                    if first_draw and bounce == 0:
-                        print(f"Debug: Ray with su={su:.2f}, sv={sv:.2f} misses all objects")
-                    break
-
-                # Calculate energy deposit
-                deposit = (1.0 - hit_reflectivity) * ray_intensity
-
-                # Draw segment with brightness based on current intensity
-                color_idx = min(bounce, len(bounce_colors) - 1)
-                base_color = bounce_colors[color_idx]
-                brightness = ray_intensity
-                glColor3f(base_color[0] * brightness, base_color[1] * brightness, base_color[2] * brightness)
-                glBegin(GL_LINES)
-                glVertex3fv(ray_origin)
-                glVertex3fv(closest_hit)
-                glEnd()
-
-                # Draw bright spot at deposit location if significant
-                if deposit > 0.1:
-                    glPointSize(6.0)
-                    glColor3f(1.0, 1.0, 1.0)
-                    glBegin(GL_POINTS)
-                    glVertex3fv(closest_hit)
-                    glEnd()
-                    glPointSize(1.0)
-
-                # Update intensity for next bounce
-                ray_intensity *= hit_reflectivity
-
-                # Stop at dome, non-reflective surfaces, or low intensity
-                if hit_type == 'dome' or hit_reflectivity < 0.01 or ray_intensity < 0.01:
-                    break
-
-                # Reflect and continue
-                ray_direction = reflect(ray_direction, closest_normal)
-                ray_origin = closest_hit + closest_normal * 0.001  # offset to avoid self-intersection
+        # Draw deposit spots
+        if spots:
+            glPointSize(6.0)
+            glColor3f(1.0, 1.0, 1.0)
+            glBegin(GL_POINTS)
+            for pos in spots:
+                glVertex3fv(pos)
+            glEnd()
+            glPointSize(1.0)
 
         glLineWidth(1.0)
         glEnable(GL_TEXTURE_2D)
         glEnable(GL_BLEND)
-
-        if first_draw:
-            first_draw = False
 
     glutSwapBuffers()
 

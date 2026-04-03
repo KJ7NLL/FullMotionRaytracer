@@ -1,0 +1,153 @@
+<?xml version="1.0"?>
+<!-- Example FlightGear camera configuration using .npy warp files -->
+<PropertyList>
+  <sim>
+    <rendering>
+      <camera-group>
+        <window>
+          <name type="string">projector0</name>
+          <host-name type="string"></host-name>
+          <display>0</display>
+          <screen>0</screen>
+          <width>1024</width>
+          <height>1024</height>
+          <x>0</x>
+          <y>0</y>
+        </window>
+        <window>
+          <name type="string">projector1</name>
+          <host-name type="string"></host-name>
+          <display>0</display>
+          <screen>0</screen>
+          <width>1024</width>
+          <height>1024</height>
+          <x>1024</x>
+          <y>0</y>
+        </window>
+        <window>
+          <name type="string">projector2</name>
+          <host-name type="string"></host-name>
+          <display>0</display>
+          <screen>0</screen>
+          <width>1024</width>
+          <height>1024</height>
+          <x>2048</x>
+          <y>0</y>
+        </window>
+        <camera>
+          <window>
+            <name type="string">projector0</name>
+          </window>
+          <view>
+            <heading-deg type="double">0</heading-deg>
+          </view>
+          <frustum>
+            <top>1.732050808</top>
+            <bottom>-1.732050808</bottom>
+            <left>-1.732050808</left>
+            <right>1.732050808</right>
+            <near>1.0</near>
+            <far>120000.0</far>
+          </frustum>
+          <texture>
+            <name>view0</name>
+            <width>1024</width>
+            <height>1024</height>
+          </texture>
+        </camera>
+        <camera>
+          <window><name>projector0</name></window>
+          <ortho>
+            <top>1024</top>
+            <bottom>0</bottom>
+            <left>0</left>
+            <right>1024</right>
+            <near>-1.0</near>
+            <far>1.0</far>
+          </ortho>
+          <panoramic-spherical>
+            <file>warp_maps/projector_0_map.npy</file>
+            <texture>view0</texture>
+          </panoramic-spherical>
+        </camera>
+        <camera>
+          <window>
+            <name type="string">projector1</name>
+          </window>
+          <view>
+            <heading-deg type="double">120</heading-deg>
+          </view>
+          <frustum>
+            <top>1.732050808</top>
+            <bottom>-1.732050808</bottom>
+            <left>-1.732050808</left>
+            <right>1.732050808</right>
+            <near>1.0</near>
+            <far>120000.0</far>
+          </frustum>
+          <texture>
+            <name>view1</name>
+            <width>1024</width>
+            <height>1024</height>
+          </texture>
+        </camera>
+        <camera>
+          <window><name>projector1</name></window>
+          <ortho>
+            <top>1024</top>
+            <bottom>0</bottom>
+            <left>0</left>
+            <right>1024</right>
+            <near>-1.0</near>
+            <far>1.0</far>
+          </ortho>
+          <panoramic-spherical>
+            <file>warp_maps/projector_1_map.npy</file>
+            <texture>view1</texture>
+          </panoramic-spherical>
+        </camera>
+        <camera>
+          <window>
+            <name type="string">projector2</name>
+          </window>
+          <view>
+            <heading-deg type="double">240</heading-deg>
+          </view>
+          <frustum>
+            <top>1.732050808</top>
+            <bottom>-1.732050808</bottom>
+            <left>-1.732050808</left>
+            <right>1.732050808</right>
+            <near>1.0</near>
+            <far>120000.0</far>
+          </frustum>
+          <texture>
+            <name>view2</name>
+            <width>1024</width>
+            <height>1024</height>
+          </texture>
+        </camera>
+        <camera>
+          <window><name>projector2</name></window>
+          <ortho>
+            <top>1024</top>
+            <bottom>0</bottom>
+            <left>0</left>
+            <right>1024</right>
+            <near>-1.0</near>
+            <far>1.0</far>
+          </ortho>
+          <panoramic-spherical>
+            <file>warp_maps/projector_2_map.npy</file>
+            <texture>view2</texture>
+          </panoramic-spherical>
+        </camera>
+        <gui>
+          <window>
+            <name type="string">projector0</name>
+          </window>
+        </gui>
+      </camera-group>
+    </rendering>
+  </sim>
+</PropertyList>

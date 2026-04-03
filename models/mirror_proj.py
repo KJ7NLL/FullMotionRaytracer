@@ -7,16 +7,31 @@ from utils import rotation_matrix
 
 
 class MirrorProj:
-    def __init__(self, dome: Dome,
-                 projector_image_path: str, projector_vert_fov_rad: float,
-                 projector_image_aspect: float, projector_ring_radius: float,
-                 mirror_radius: float, mirror_azimuth_deg: float,
-                 mirror_pitch_deg: float, mirror_yaw_deg: float,
-                 mirror_roll_deg: float,
-                 mirror_position_x: float, mirror_position_z: float,
-                 orientation_mode: str, orientation_amount: float,
-                 orientation_sign: str):
+    """
+    Combined projector and mirror setup.
 
+    Calculates poses for projector aiming at mirror, mirror reflecting to dome.
+    """
+
+    def __init__(
+        self,
+        dome: Dome,
+        projector_image_path: str,
+        projector_vert_fov_rad: float,
+        projector_image_aspect: float,
+        projector_ring_radius: float,
+        mirror_radius: float,
+        mirror_azimuth_deg: float,
+        mirror_pitch_deg: float,
+        mirror_yaw_deg: float,
+        mirror_roll_deg: float,
+        mirror_position_x: float,
+        mirror_position_z: float,
+        orientation_mode: str,
+        orientation_amount: float,
+        orientation_sign: str,
+        mirror_reflectivity: float = 1.0
+    ):
         self.dome = dome
         self.projector_image_path = projector_image_path
         self.projector_vert_fov_rad = projector_vert_fov_rad
@@ -29,6 +44,7 @@ class MirrorProj:
         self.mirror_roll_deg = mirror_roll_deg
         self.mirror_position_x = mirror_position_x
         self.mirror_position_z = mirror_position_z
+        self.mirror_reflectivity = mirror_reflectivity
 
         self.orientation_mode = orientation_mode
         self.orientation_amount = float(orientation_amount)
@@ -95,7 +111,8 @@ class MirrorProj:
             radius=self.mirror_radius,
             position=mirror_pos,
             normal=mirror_normal,
-            to_global_rot=R_final
+            to_global_rot=R_final,
+            reflectivity=self.mirror_reflectivity
         )
 
         # --- Projector Pose Calculation ---
