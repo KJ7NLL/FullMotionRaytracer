@@ -1,82 +1,151 @@
-# Scene objects - all independent, checked for ray intersection
 objects:
-  # The dome (sphere hit from inside)
-  - type: sphere
-    name: dome
-    position: [0.0, 0.0, 0.0]
-    radius: 1.25
-    reflectivity: 0.00
-    inside: true
-
-  # Spherical mirrors
-  - type: sphere
-    name: mirror_1
-    position: [0.537, 0.31, 0.0]  # azimuth 30 deg, radial 0.62
-    radius: 0.15
-    reflectivity: 1.0
-
-  - type: sphere
-    name: mirror_2
-    position: [-0.537, 0.31, 0.0]  # azimuth 150 deg
-    radius: 0.15
-    reflectivity: 1.0
-
-  - type: sphere
-    name: mirror_3
-    position: [0.0, -0.62, 0.0]  # azimuth 270 deg
-    radius: 0.15
-    reflectivity: 1.0
-
-  # 3D model (motion rig)
-  # Raw mesh z is around -4, so position z=4.1 puts it at world z≈0.1 (just above projector plane)
-  - type: mesh
-    name: motion_rig
-    path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
-    position: [0.0, 0.0, 4.1]
-    scale: 1.0
-    rotation: [0.0, 0.0, 180.0]
-    reflectivity: 0.0
-
-# Light sources (projectors)
+- type: sphere
+  name: dome
+  position:
+  - 0.0
+  - 0.0
+  - 0.0
+  radius: 1.25
+  reflectivity: 0.0
+  inside: true
+- type: sphere
+  name: mirror_1
+  position:
+  - 0.536935750346352
+  - 0.30999999999999994
+  - 0.0
+  radius: 0.15
+  reflectivity: 1.0
+- type: sphere
+  name: mirror_2
+  position:
+  - -0.537
+  - 0.31
+  - 0.0
+  radius: 0.15
+  reflectivity: 1.0
+- type: sphere
+  name: mirror_3
+  position:
+  - 0.0
+  - -0.62
+  - 0.0
+  radius: 0.15
+  reflectivity: 1.0
+- type: plane
+  name: flat_mirror_1
+  position:
+  - 0.8660254037844387
+  - 0.49999999999999994
+  - -0.2
+  size:
+  - 0.3
+  - 0.3
+  rotation:
+  - 0.0
+  - 0.0
+  - 45.0
+  reflectivity: 1.0
+  normal:
+  - -0.8137976813493738
+  - -0.46984631039295416
+  - 0.3420201433256687
+- type: plane
+  name: flat_mirror_2
+  position:
+  - -0.8660254037844387
+  - 0.49999999999999994
+  - -0.2
+  size:
+  - 0.3
+  - 0.3
+  rotation:
+  - 0.0
+  - 0.0
+  - -45.0
+  reflectivity: 1.0
+  normal:
+  - 0.8137976813493738
+  - -0.46984631039295416
+  - 0.3420201433256687
+- type: plane
+  name: flat_mirror_3
+  position:
+  - 6.123233995736766e-17
+  - -1.0
+  - -0.2
+  size:
+  - 0.3
+  - 0.3
+  rotation:
+  - 0.0
+  - 45.0
+  - 0.0
+  reflectivity: 1.0
+  normal:
+  - -5.753957801139251e-17
+  - 0.9396926207859084
+  - 0.3420201433256687
+- type: mesh
+  name: motion_rig
+  path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
+  position:
+  - 0.0
+  - 0.0
+  - 4.1
+  scale: 1.0
+  rotation:
+  - 0.0
+  - 0.0
+  - 180.0
+  reflectivity: 0.0
 projectors:
-  - name: projector_1
-    position: [1.082, 0.625, 0.0]  # ring radius 1.25, azimuth 30 deg
-    target: [0.537, 0.31, 0.0]  # aims at mirror_1
-    image_path: warped_output/warped_projector_0.png
-    throw_ratio: 1.4
-    image_aspect: 1.7777777778
-
-  - name: projector_2
-    position: [-1.082, 0.625, 0.0]  # azimuth 150 deg
-    target: [-0.537, 0.31, 0.0]
-    image_path: warped_output/warped_projector_1.png
-    throw_ratio: 1.4
-    image_aspect: 1.7777777778
-
-  - name: projector_3
-    position: [0.0, -1.25, 0.0]  # azimuth 270 deg
-    target: [0.0, -0.62, 0.0]
-    image_path: warped_output/warped_projector_2.png
-    throw_ratio: 1.4
-    image_aspect: 1.7777777778
-
-# Viewer position inside the dome
-viewer_position: [-0.5, 0.0, 0.44]
-
-# Sampling and rendering settings
+- name: projector_1
+  position:
+  - 0.536935750346352
+  - 0.30999999999999994
+  - -0.25
+  image_path: warped_output/warped_projector_0.png
+  throw_ratio: 1.2
+  image_aspect: 1.7777777778
+  orientation:
+  - 0.8528685319524434
+  - 0.49240387650610384
+  - 0.17364817766693033
+- name: projector_2
+  position:
+  - -0.536935750346352
+  - 0.30999999999999994
+  - -0.25
+  image_path: warped_output/warped_projector_1.png
+  throw_ratio: 1.2
+  image_aspect: 1.7777777778
+  orientation:
+  - -0.8528685319524433
+  - 0.4924038765061041
+  - 0.17364817766693033
+- name: projector_3
+  position:
+  - 3.796405077356795e-17
+  - -0.62
+  - -0.25
+  image_path: warped_output/warped_projector_2.png
+  throw_ratio: 1.2
+  image_aspect: 1.7777777778
+  orientation:
+  - -6.030208312509489e-17
+  - -0.9848077530122081
+  - 0.17364817766693036
+viewer_position:
+- -0.5
+- 0.0
+- 0.44
 sampling:
-  # Ray sampling (reduce for faster renders)
   projector_rays_u_samples: 1024
   projector_rays_v_samples: 1024
-
-  # Output resolution
   dome_img_width: 2048
   dome_img_height: 2048
-
-  # Raytracing settings
   max_bounces: 8
-
-  # Visualization parameters
   camera_fov_deg: 60.0
   camera_near: 0.1
   camera_far: 100.0
@@ -89,13 +158,16 @@ sampling:
   camera_radius_scale: 0.8
   debug_ray_projector_idx: 0
   debug_ray_samples:
-    - [0.0, 0.0]
-    - [0.8, 0.8]
-    - [0.8, -0.8]
-    - [-0.8, 0.8]
-    - [-0.0, -1.8]
-
-# Warp map generation parameters
+  - - 0.0
+    - 0.0
+  - - 0.8
+    - 0.8
+  - - 0.8
+    - -0.8
+  - - -0.8
+    - 0.8
+  - - -0.0
+    - -1.8
 warp_generation:
   projector_width: 1920
   projector_height: 1080

@@ -18,6 +18,7 @@ config_dirty = False
 last_config_hash = None
 texture_needs_update = False
 current_dome_texture = None
+saved_state = {}
 
 
 def get_config_hash():
@@ -28,7 +29,14 @@ def get_config_hash():
     for obj in global_config.objects:
         if isinstance(obj, Plane):
             h.update(obj.position.tobytes())
-            h.update(obj.rotation.tobytes())
+            h.update(obj.normal.tobytes())
+            if hasattr(obj, 'u_axis'):
+                h.update(obj.u_axis.tobytes())
+            if hasattr(obj, 'v_axis'):
+                h.update(obj.v_axis.tobytes())
+        elif isinstance(obj, Sphere) and not obj.inside:
+            h.update(obj.position.tobytes())
+            h.update(np.array([obj.radius]).tobytes())
 
     for proj in global_config.projectors:
         h.update(proj.position.tobytes())
@@ -111,6 +119,44 @@ def idle_callback():
         glutPostRedisplay()
 
 
+def create_slider_with_entry(parent, label_text, initial_value, from_val, to_val, resolution,
+                             update_callback, obj, format_str=".1f", width=8):
+    """Create a slider with accompanying entry field."""
+    slider_frame = ttk.Frame(parent)
+    slider_frame.pack(fill='x', pady=2)
+
+    ttk.Label(slider_frame, text=label_text, width=8).pack(side='left')
+
+    entry = ttk.Entry(slider_frame, width=width)
+    entry.insert(0, f"{initial_value:{format_str}}")
+    entry.pack(side='right')
+
+    slider = tk.Scale(slider_frame, from_=from_val, to=to_val, resolution=resolution,
+                     orient='horizontal', showvalue=False)
+    slider.set(initial_value)
+    slider.pack(side='left', fill='x', expand=True)
+
+    def on_slider_change(value):
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{float(value):{format_str}}")
+        update_callback(obj, value)
+
+    def on_entry_change(event):
+        try:
+            value = float(entry.get())
+            if from_val <= value <= to_val:
+                slider.set(value)
+                update_callback(obj, value)
+        except ValueError:
+            pass
+
+    slider.config(command=on_slider_change)
+    entry.bind('<Return>', on_entry_change)
+    entry.bind('<FocusOut>', on_entry_change)
+
+    return slider, entry
+
+
 def create_tuner_window():
     """Create tkinter tuner window in separate thread."""
     root = tk.Tk()
@@ -118,11 +164,7 @@ def create_tuner_window():
     root.geometry("600x800")
 
     planes = [obj for obj in global_config.objects if isinstance(obj, Plane)]
-
-    if not planes:
-        ttk.Label(root, text="No plane objects found").pack()
-        root.mainloop()
-        return
+    spheres = [obj for obj in global_config.objects if isinstance(obj, Sphere) and not obj.inside]
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill='both', expand=True, padx=10, pady=10)
@@ -142,57 +184,31 @@ def create_tuner_window():
             proj.distance = np.sqrt(proj.position[0]**2 + proj.position[1]**2)
             proj.azimuth = np.degrees(np.arctan2(proj.position[1], proj.position[0]))
 
-        slider_frame = ttk.Frame(pos_subframe)
-        slider_frame.pack(fill='x', pady=2)
-        ttk.Label(slider_frame, text="Yaw:", width=8).pack(side='left')
-        azimuth_label = ttk.Label(slider_frame, text=f"{proj.azimuth:.1f}", width=8)
-        azimuth_label.pack(side='right')
-        azimuth_slider = tk.Scale(slider_frame, from_=-180, to=180, resolution=1.0,
-                                  orient='horizontal', showvalue=False,
-                                  command=lambda v, p=proj, lbl=azimuth_label: update_proj_azimuth(p, v, lbl))
-        azimuth_slider.set(proj.azimuth)
-        azimuth_slider.pack(side='left', fill='x', expand=True)
-
-        slider_frame = ttk.Frame(pos_subframe)
-        slider_frame.pack(fill='x', pady=2)
-        ttk.Label(slider_frame, text="Distance:", width=8).pack(side='left')
-        distance_label = ttk.Label(slider_frame, text=f"{proj.distance:.3f}", width=8)
-        distance_label.pack(side='right')
-        distance_slider = tk.Scale(slider_frame, from_=0.1, to=2.0, resolution=0.01,
-                                   orient='horizontal', showvalue=False,
-                                   command=lambda v, p=proj, lbl=distance_label: update_proj_distance(p, v, lbl))
-        distance_slider.set(proj.distance)
-        distance_slider.pack(side='left', fill='x', expand=True)
-
-        slider_frame = ttk.Frame(pos_subframe)
-        slider_frame.pack(fill='x', pady=2)
-        ttk.Label(slider_frame, text="Z:", width=8).pack(side='left')
-        z_label = ttk.Label(slider_frame, text=f"{proj.position[2]:.3f}", width=8)
-        z_label.pack(side='right')
-        z_slider = tk.Scale(slider_frame, from_=-1.5, to=1.5, resolution=0.01,
-                           orient='horizontal', showvalue=False,
-                           command=lambda v, p=proj, lbl=z_label: update_proj_z(p, v, lbl))
-        z_slider.set(proj.position[2])
-        z_slider.pack(side='left', fill='x', expand=True)
+        create_slider_with_entry(pos_subframe, "Yaw:", proj.azimuth, -180, 180, 1.0,
+                                update_proj_azimuth, proj)
+        create_slider_with_entry(pos_subframe, "Distance:", proj.distance, 0.1, 2.0, 0.01,
+                                update_proj_distance, proj, ".3f")
+        create_slider_with_entry(pos_subframe, "Z:", proj.position[2], -1.5, 1.5, 0.01,
+                                update_proj_z, proj, ".3f")
 
         orient_subframe = ttk.LabelFrame(proj_frame, text="Orientation", padding=5)
         orient_subframe.pack(fill='x', pady=2)
 
         if not hasattr(proj, 'pitch'):
             proj.pitch = 0.0
+        if not hasattr(proj, 'local_yaw'):
+            proj.local_yaw = 0.0
+        if not hasattr(proj, 'roll'):
+            proj.roll = 0.0
         if not hasattr(proj, 'u_axis') or not hasattr(proj, 'v_axis'):
             update_proj_orientation(proj)
 
-        slider_frame = ttk.Frame(orient_subframe)
-        slider_frame.pack(fill='x', pady=2)
-        ttk.Label(slider_frame, text="Pitch:", width=8).pack(side='left')
-        pitch_label = ttk.Label(slider_frame, text=f"{proj.pitch:.1f}", width=8)
-        pitch_label.pack(side='right')
-        pitch_slider = tk.Scale(slider_frame, from_=-90, to=90, resolution=1.0,
-                                orient='horizontal', showvalue=False,
-                                command=lambda v, p=proj, lbl=pitch_label: update_proj_pitch(p, v, lbl))
-        pitch_slider.set(proj.pitch)
-        pitch_slider.pack(side='left', fill='x', expand=True)
+        create_slider_with_entry(orient_subframe, "Pitch:", proj.pitch, -90, 90, 1.0,
+                                update_proj_pitch, proj)
+        create_slider_with_entry(orient_subframe, "Yaw:", proj.local_yaw, -180, 180, 1.0,
+                                update_proj_local_yaw, proj)
+        create_slider_with_entry(orient_subframe, "Roll:", proj.roll, -180, 180, 1.0,
+                                update_proj_roll, proj)
 
     # Create controls for each plane
     for plane in planes:
@@ -203,105 +219,253 @@ def create_tuner_window():
         pos_frame = ttk.LabelFrame(frame, text="Position", padding=10)
         pos_frame.pack(fill='x', padx=5, pady=5)
 
-        for i, axis_name in enumerate(['X', 'Y', 'Z']):
-            slider_frame = ttk.Frame(pos_frame)
-            slider_frame.pack(fill='x', pady=2)
+        if not hasattr(plane, 'azimuth') or not hasattr(plane, 'distance'):
+            plane.distance = np.sqrt(plane.position[0]**2 + plane.position[1]**2)
+            plane.azimuth = np.degrees(np.arctan2(plane.position[1], plane.position[0]))
 
-            ttk.Label(slider_frame, text=f"{axis_name}:", width=8).pack(side='left')
-            value_label = ttk.Label(slider_frame, text=f"{plane.position[i]:.3f}", width=8)
-            value_label.pack(side='right')
+        if not hasattr(plane, 'local_pitch'):
+            plane.local_pitch = 0.0
+        if not hasattr(plane, 'local_yaw'):
+            plane.local_yaw = 0.0
+        if not hasattr(plane, 'local_roll'):
+            plane.local_roll = 0.0
 
-            slider = tk.Scale(slider_frame, from_=-1.5, to=1.5, resolution=0.01,
-                             orient='horizontal', showvalue=False,
-                             command=lambda v, p=plane, idx=i, lbl=value_label: update_pos(p, idx, v, lbl))
-            slider.set(plane.position[i])
-            slider.pack(side='left', fill='x', expand=True)
+        update_plane_orientation(plane)
+
+        create_slider_with_entry(pos_frame, "Yaw:", plane.azimuth, -180, 180, 1.0,
+                                update_plane_azimuth, plane)
+        create_slider_with_entry(pos_frame, "Distance:", plane.distance, 0.1, 2.0, 0.01,
+                                update_plane_distance, plane, ".3f")
+        create_slider_with_entry(pos_frame, "Z:", plane.position[2], -1.5, 1.5, 0.01,
+                                update_plane_z, plane, ".3f")
 
         # Rotation
-        rot_frame = ttk.LabelFrame(frame, text="Rotation (degrees)", padding=10)
+        rot_frame = ttk.LabelFrame(frame, text="Orientation (degrees)", padding=10)
         rot_frame.pack(fill='x', padx=5, pady=5)
 
-        rot_ranges = [(-180, 180), (-90, 90), (-180, 180)]
-        for i, axis_name in enumerate(['Roll', 'Pitch', 'Yaw']):
-            slider_frame = ttk.Frame(rot_frame)
-            slider_frame.pack(fill='x', pady=2)
+        create_slider_with_entry(rot_frame, "Pitch:", plane.local_pitch, -90, 90, 1.0,
+                                update_plane_pitch, plane)
+        create_slider_with_entry(rot_frame, "Yaw:", plane.local_yaw, -180, 180, 1.0,
+                                update_plane_yaw, plane)
+        create_slider_with_entry(rot_frame, "Roll:", plane.local_roll, -180, 180, 1.0,
+                                update_plane_roll, plane)
 
-            ttk.Label(slider_frame, text=f"{axis_name}:", width=8).pack(side='left')
-            value_label = ttk.Label(slider_frame, text=f"{plane.rotation[i]:.1f}", width=8)
-            value_label.pack(side='right')
+    # Create controls for each spherical mirror
+    for sphere in spheres:
+        frame = ttk.Frame(notebook)
+        notebook.add(frame, text=sphere.name)
 
-            slider = tk.Scale(slider_frame, from_=rot_ranges[i][0], to=rot_ranges[i][1], resolution=1.0,
-                             orient='horizontal', showvalue=False,
-                             command=lambda v, p=plane, idx=i, lbl=value_label: update_rot(p, idx, v, lbl))
-            slider.set(plane.rotation[i])
-            slider.pack(side='left', fill='x', expand=True)
+        # Position
+        pos_frame = ttk.LabelFrame(frame, text="Position", padding=10)
+        pos_frame.pack(fill='x', padx=5, pady=5)
 
-    save_btn = ttk.Button(root, text="Save to config.yaml", command=save_config)
-    save_btn.pack(pady=10)
+        if not hasattr(sphere, 'azimuth') or not hasattr(sphere, 'distance'):
+            sphere.distance = np.sqrt(sphere.position[0]**2 + sphere.position[1]**2)
+            sphere.azimuth = np.degrees(np.arctan2(sphere.position[1], sphere.position[0]))
+
+        create_slider_with_entry(pos_frame, "Yaw:", sphere.azimuth, -180, 180, 1.0,
+                                update_sphere_azimuth, sphere)
+        create_slider_with_entry(pos_frame, "Distance:", sphere.distance, 0.1, 2.0, 0.01,
+                                update_sphere_distance, sphere, ".3f")
+        create_slider_with_entry(pos_frame, "Z:", sphere.position[2], -1.5, 1.5, 0.01,
+                                update_sphere_z, sphere, ".3f")
+
+        # Radius
+        radius_frame = ttk.LabelFrame(frame, text="Radius", padding=10)
+        radius_frame.pack(fill='x', padx=5, pady=5)
+
+        create_slider_with_entry(radius_frame, "Radius:", sphere.radius, 0.01, 0.5, 0.01,
+                                update_sphere_radius, sphere, ".3f")
+
+    button_frame = ttk.Frame(root)
+    button_frame.pack(pady=10)
+
+    save_state_btn = ttk.Button(button_frame, text="Save State", command=lambda: save_current_state(root))
+    save_state_btn.pack(side='left', padx=5)
+
+    reset_btn = ttk.Button(button_frame, text="Reset to Saved", command=lambda: reset_to_saved_state(root))
+    reset_btn.pack(side='left', padx=5)
+
+    save_config_btn = ttk.Button(button_frame, text="Save to config.yaml", command=save_config)
+    save_config_btn.pack(side='left', padx=5)
+
+    save_current_state(root)
 
     root.mainloop()
 
 
-def update_pos(plane, axis, value, label):
-    """Update plane position."""
-    plane.position[axis] = float(value)
-    plane._compute_axes()
-    label.config(text=f"{float(value):.3f}")
+def update_plane_azimuth(plane, value):
+    """Update plane azimuthal angle around origin."""
+    plane.azimuth = float(value)
+    azimuth_rad = np.radians(plane.azimuth)
+    plane.position[0] = plane.distance * np.cos(azimuth_rad)
+    plane.position[1] = plane.distance * np.sin(azimuth_rad)
+    update_plane_orientation(plane)
 
 
-def update_rot(plane, axis, value, label):
-    """Update plane rotation."""
-    plane.rotation[axis] = float(value)
-    plane._compute_axes()
-    label.config(text=f"{float(value):.1f}")
+def update_plane_distance(plane, value):
+    """Update plane radial distance from origin."""
+    plane.distance = float(value)
+    azimuth_rad = np.radians(plane.azimuth)
+    plane.position[0] = plane.distance * np.cos(azimuth_rad)
+    plane.position[1] = plane.distance * np.sin(azimuth_rad)
+    update_plane_orientation(plane)
 
 
-def update_proj_azimuth(proj, value, label):
+def update_plane_z(plane, value):
+    """Update plane Z position."""
+    plane.position[2] = float(value)
+
+
+def update_plane_pitch(plane, value):
+    """Update plane pitch angle."""
+    plane.local_pitch = float(value)
+    update_plane_orientation(plane)
+
+
+def update_plane_yaw(plane, value):
+    """Update plane local yaw angle."""
+    plane.local_yaw = float(value)
+    update_plane_orientation(plane)
+
+
+def update_plane_roll(plane, value):
+    """Update plane roll angle."""
+    plane.local_roll = float(value)
+    update_plane_orientation(plane)
+
+
+def update_plane_orientation(plane):
+    """Compute plane normal and axes from pitch, yaw, and roll."""
+    azimuth_rad = np.radians(plane.azimuth)
+    pitch_rad = np.radians(plane.local_pitch)
+    local_yaw_rad = np.radians(plane.local_yaw)
+
+    radial_inward = np.array([-np.cos(azimuth_rad), -np.sin(azimuth_rad), 0.0])
+
+    yaw_rotated_x = radial_inward[0] * np.cos(local_yaw_rad) - radial_inward[1] * np.sin(local_yaw_rad)
+    yaw_rotated_y = radial_inward[0] * np.sin(local_yaw_rad) + radial_inward[1] * np.cos(local_yaw_rad)
+    yaw_rotated = np.array([yaw_rotated_x, yaw_rotated_y, 0.0])
+    yaw_rotated = yaw_rotated / np.linalg.norm(yaw_rotated)
+
+    plane.normal = np.array([
+        yaw_rotated[0] * np.cos(pitch_rad),
+        yaw_rotated[1] * np.cos(pitch_rad),
+        np.sin(pitch_rad)
+    ])
+    plane.normal = plane.normal / np.linalg.norm(plane.normal)
+
+    world_up = np.array([0, 0, 1])
+    plane.u_axis = np.cross(world_up, plane.normal)
+    if np.linalg.norm(plane.u_axis) < 0.001:
+        plane.u_axis = np.array([1, 0, 0])
+    else:
+        plane.u_axis = plane.u_axis / np.linalg.norm(plane.u_axis)
+
+    plane.v_axis = np.cross(plane.normal, plane.u_axis)
+    plane.v_axis = plane.v_axis / np.linalg.norm(plane.v_axis)
+
+    if abs(plane.local_roll) > 0.01:
+        plane.u_axis = rotate_around_axis(plane.u_axis, plane.normal, plane.local_roll)
+        plane.v_axis = rotate_around_axis(plane.v_axis, plane.normal, plane.local_roll)
+
+
+def update_sphere_azimuth(sphere, value):
+    """Update sphere azimuthal angle around origin."""
+    sphere.azimuth = float(value)
+    azimuth_rad = np.radians(sphere.azimuth)
+    sphere.position[0] = sphere.distance * np.cos(azimuth_rad)
+    sphere.position[1] = sphere.distance * np.sin(azimuth_rad)
+
+
+def update_sphere_distance(sphere, value):
+    """Update sphere radial distance from origin."""
+    sphere.distance = float(value)
+    azimuth_rad = np.radians(sphere.azimuth)
+    sphere.position[0] = sphere.distance * np.cos(azimuth_rad)
+    sphere.position[1] = sphere.distance * np.sin(azimuth_rad)
+
+
+def update_sphere_z(sphere, value):
+    """Update sphere Z position."""
+    sphere.position[2] = float(value)
+
+
+def update_sphere_radius(sphere, value):
+    """Update sphere radius."""
+    sphere.radius = float(value)
+
+
+def update_proj_azimuth(proj, value):
     """Update projector azimuthal angle around origin."""
     proj.azimuth = float(value)
     azimuth_rad = np.radians(proj.azimuth)
     proj.position[0] = proj.distance * np.cos(azimuth_rad)
     proj.position[1] = proj.distance * np.sin(azimuth_rad)
     update_proj_orientation(proj)
-    label.config(text=f"{float(value):.1f}")
 
 
-def update_proj_distance(proj, value, label):
+def update_proj_distance(proj, value):
     """Update projector radial distance from origin."""
     proj.distance = float(value)
     azimuth_rad = np.radians(proj.azimuth)
     proj.position[0] = proj.distance * np.cos(azimuth_rad)
     proj.position[1] = proj.distance * np.sin(azimuth_rad)
     update_proj_orientation(proj)
-    label.config(text=f"{float(value):.3f}")
 
 
-def update_proj_z(proj, value, label):
+def update_proj_z(proj, value):
     """Update projector Z position."""
     proj.position[2] = float(value)
-    label.config(text=f"{float(value):.3f}")
 
 
-def update_proj_pitch(proj, value, label):
+def update_proj_pitch(proj, value):
     """Update projector pitch angle."""
     proj.pitch = float(value)
     update_proj_orientation(proj)
-    label.config(text=f"{float(value):.1f}")
+
+
+def update_proj_local_yaw(proj, value):
+    """Update projector local yaw angle."""
+    proj.local_yaw = float(value)
+    update_proj_orientation(proj)
+
+
+def update_proj_roll(proj, value):
+    """Update projector roll angle."""
+    proj.roll = float(value)
+    update_proj_orientation(proj)
+
+
+def rotate_around_axis(vector, axis, angle_deg):
+    """Rotate a vector around an axis using Rodrigues' rotation formula."""
+    angle_rad = np.radians(angle_deg)
+    axis = axis / np.linalg.norm(axis)
+    cos_a = np.cos(angle_rad)
+    sin_a = np.sin(angle_rad)
+
+    rotated = (vector * cos_a +
+               np.cross(axis, vector) * sin_a +
+               axis * np.dot(axis, vector) * (1 - cos_a))
+    return rotated
 
 
 def update_proj_orientation(proj):
-    """Compute projector orientation and axes from pitch and azimuth."""
+    """Compute projector orientation and axes from pitch, yaw, and roll."""
     azimuth_rad = np.radians(proj.azimuth)
     pitch_rad = np.radians(proj.pitch)
+    local_yaw_rad = np.radians(proj.local_yaw)
 
     radial_inward = np.array([-np.cos(azimuth_rad), -np.sin(azimuth_rad), 0.0])
 
-    radial_horizontal = np.array([radial_inward[0], radial_inward[1], 0.0])
-    radial_horizontal = radial_horizontal / np.linalg.norm(radial_horizontal)
+    yaw_rotated_x = radial_inward[0] * np.cos(local_yaw_rad) - radial_inward[1] * np.sin(local_yaw_rad)
+    yaw_rotated_y = radial_inward[0] * np.sin(local_yaw_rad) + radial_inward[1] * np.cos(local_yaw_rad)
+    yaw_rotated = np.array([yaw_rotated_x, yaw_rotated_y, 0.0])
+    yaw_rotated = yaw_rotated / np.linalg.norm(yaw_rotated)
 
     proj.orientation = np.array([
-        radial_horizontal[0] * np.cos(pitch_rad),
-        radial_horizontal[1] * np.cos(pitch_rad),
+        yaw_rotated[0] * np.cos(pitch_rad),
+        yaw_rotated[1] * np.cos(pitch_rad),
         np.sin(pitch_rad)
     ])
     proj.orientation = proj.orientation / np.linalg.norm(proj.orientation)
@@ -315,6 +479,102 @@ def update_proj_orientation(proj):
 
     proj.v_axis = np.cross(proj.orientation, proj.u_axis)
     proj.v_axis = proj.v_axis / np.linalg.norm(proj.v_axis)
+
+    if abs(proj.roll) > 0.01:
+        proj.u_axis = rotate_around_axis(proj.u_axis, proj.orientation, proj.roll)
+        proj.v_axis = rotate_around_axis(proj.v_axis, proj.orientation, proj.roll)
+
+
+def save_current_state(root):
+    """Save current state to temporary storage."""
+    global saved_state
+    saved_state = {}
+
+    for proj in global_config.projectors:
+        saved_state[f'proj_{proj.name}'] = {
+            'position': proj.position.copy(),
+            'orientation': proj.orientation.copy(),
+            'u_axis': proj.u_axis.copy(),
+            'v_axis': proj.v_axis.copy(),
+            'azimuth': getattr(proj, 'azimuth', 0.0),
+            'distance': getattr(proj, 'distance', 1.0),
+            'pitch': getattr(proj, 'pitch', 0.0),
+            'local_yaw': getattr(proj, 'local_yaw', 0.0),
+            'roll': getattr(proj, 'roll', 0.0)
+        }
+
+    for obj in global_config.objects:
+        if isinstance(obj, Plane):
+            saved_state[f'plane_{obj.name}'] = {
+                'position': obj.position.copy(),
+                'normal': obj.normal.copy(),
+                'u_axis': obj.u_axis.copy(),
+                'v_axis': obj.v_axis.copy(),
+                'azimuth': getattr(obj, 'azimuth', 0.0),
+                'distance': getattr(obj, 'distance', 1.0),
+                'local_pitch': getattr(obj, 'local_pitch', 0.0),
+                'local_yaw': getattr(obj, 'local_yaw', 0.0),
+                'local_roll': getattr(obj, 'local_roll', 0.0)
+            }
+        elif isinstance(obj, Sphere) and not obj.inside:
+            saved_state[f'sphere_{obj.name}'] = {
+                'position': obj.position.copy(),
+                'radius': obj.radius,
+                'azimuth': getattr(obj, 'azimuth', 0.0),
+                'distance': getattr(obj, 'distance', 1.0)
+            }
+
+    messagebox.showinfo("State Saved", "Current state saved to temporary storage")
+
+
+def reset_to_saved_state(root):
+    """Reset all objects to saved state."""
+    global saved_state
+    if not saved_state:
+        messagebox.showwarning("No Saved State", "No saved state found. Save state first.")
+        return
+
+    for proj in global_config.projectors:
+        key = f'proj_{proj.name}'
+        if key in saved_state:
+            state = saved_state[key]
+            proj.position = state['position'].copy()
+            proj.orientation = state['orientation'].copy()
+            proj.u_axis = state['u_axis'].copy()
+            proj.v_axis = state['v_axis'].copy()
+            proj.azimuth = state['azimuth']
+            proj.distance = state['distance']
+            proj.pitch = state['pitch']
+            proj.local_yaw = state['local_yaw']
+            proj.roll = state['roll']
+
+    for obj in global_config.objects:
+        if isinstance(obj, Plane):
+            key = f'plane_{obj.name}'
+            if key in saved_state:
+                state = saved_state[key]
+                obj.position = state['position'].copy()
+                obj.normal = state['normal'].copy()
+                obj.u_axis = state['u_axis'].copy()
+                obj.v_axis = state['v_axis'].copy()
+                obj.azimuth = state['azimuth']
+                obj.distance = state['distance']
+                obj.local_pitch = state['local_pitch']
+                obj.local_yaw = state['local_yaw']
+                obj.local_roll = state['local_roll']
+        elif isinstance(obj, Sphere) and not obj.inside:
+            key = f'sphere_{obj.name}'
+            if key in saved_state:
+                state = saved_state[key]
+                obj.position = state['position'].copy()
+                obj.radius = state['radius']
+                obj.azimuth = state['azimuth']
+                obj.distance = state['distance']
+
+    root.destroy()
+    threading.Thread(target=create_tuner_window, daemon=True).start()
+
+    messagebox.showinfo("State Restored", "Scene reset to saved state")
 
 
 def save_config():
@@ -334,7 +594,13 @@ def save_config():
                 for cfg_idx, cfg_obj in enumerate(config['objects']):
                     if cfg_obj.get('name') == obj.name:
                         config['objects'][cfg_idx]['position'] = obj.position.tolist()
-                        config['objects'][cfg_idx]['rotation'] = obj.rotation.tolist()
+                        config['objects'][cfg_idx]['normal'] = obj.normal.tolist()
+                        break
+            elif isinstance(obj, Sphere) and not obj.inside:
+                for cfg_idx, cfg_obj in enumerate(config['objects']):
+                    if cfg_obj.get('name') == obj.name:
+                        config['objects'][cfg_idx]['position'] = obj.position.tolist()
+                        config['objects'][cfg_idx]['radius'] = float(obj.radius)
                         break
 
         with open('config.yaml', 'w') as f:
