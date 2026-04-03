@@ -131,11 +131,7 @@ def ray_plane_intersect(origin, direction, plane_pos, plane_normal, half_w, half
     if abs(u_coord) > half_w or abs(v_coord) > half_h:
         return NO_HIT, np.zeros(3, dtype=np.float32)
 
-    # Normal faces the ray
-    if denom > 0:
-        normal = np.array([-plane_normal[0], -plane_normal[1], -plane_normal[2]], dtype=np.float32)
-    else:
-        normal = np.array([plane_normal[0], plane_normal[1], plane_normal[2]], dtype=np.float32)
+    normal = np.array([plane_normal[0], plane_normal[1], plane_normal[2]], dtype=np.float32)
 
     return np.float32(t), normal
 
@@ -642,7 +638,8 @@ def compute_projection():
         central_dir = np.asarray(proj.orientation, dtype=np.float32)
         central_dir = central_dir / np.linalg.norm(central_dir)
 
-        u_basis, v_basis = get_ortho_basis(central_dir)
+        u_basis = np.asarray(proj.u_axis, dtype=np.float32)
+        v_basis = np.asarray(proj.v_axis, dtype=np.float32)
         tan_half_fov = np.float32(np.tan(proj.vert_fov_rad / 2))
 
         image_data = proj.image_data[:, :, :3].astype(np.float32)

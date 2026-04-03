@@ -6,7 +6,7 @@ from OpenGL.GLUT import *
 from OpenGL.GLUT import GLUT_BITMAP_8_BY_13
 
 from raytracer import ray_sphere_intersect, get_ortho_basis, reflect # Removed normalize
-from utils import normalize, Ray, rotation_matrix # Import normalize, Ray, and rotation_matrix from utils
+from utils import normalize, Ray, rotation_matrix, ray_plane_intersect
 from input_handler import InputHandler
 from models.projector import Projector
 from models.mirror import Mirror
@@ -19,14 +19,25 @@ texture_id = 0
 mirror_texture_ids = None
 first_draw = True
 debug_rays = True
+debug_rays_enabled = True
 
 # Scene globals (set in run_visualization)
 _projectors: list[Projector] = None
 _mirrors: list[Mirror] = None
+_planes: list = None
 _dome: Dome = None
 _models: list[Model3D] = None
 _mesh_face_colors: np.ndarray = None
 input_handler = None
+
+
+def toggle_debug_rays():
+    """Toggle debug ray visualization."""
+    global debug_rays_enabled
+    debug_rays_enabled = not debug_rays_enabled
+    from OpenGL.GLUT import glutPostRedisplay
+    glutPostRedisplay()
+    print(f"Debug rays: {'ON' if debug_rays_enabled else 'OFF'}")
 
 
 def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
@@ -37,7 +48,10 @@ def init(dome_texture: np.ndarray, mirror_textures: list[np.ndarray]):
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, int(global_config.sampling['dome_img_width']), int(global_config.sampling['dome_img_height']), 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture)
+
+    h, w = dome_texture.shape[:2]
+    dome_texture_flipped = np.ascontiguousarray(dome_texture[::-1])
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, dome_texture_flipped)
 
     # Mirror textures (for spherical mirror visualization)
     n_mirror_tex = min(len(mirror_textures), len(_mirrors))
@@ -146,6 +160,45 @@ def draw_models():
     glEnable(GL_TEXTURE_2D)
 
 
+def draw_planes():
+    """Render flat plane mirrors as quads."""
+    if not _planes:
+        return
+
+    glDisable(GL_TEXTURE_2D)
+    glColor3f(0.6, 0.6, 0.8)
+
+    for plane in _planes:
+        half_w = plane.size[0] / 2
+        half_h = plane.size[1] / 2
+        pos = plane.position
+        u = plane.u_axis
+        v = plane.v_axis
+
+        corners = [
+            pos - half_w * u - half_h * v,
+            pos + half_w * u - half_h * v,
+            pos + half_w * u + half_h * v,
+            pos - half_w * u + half_h * v,
+        ]
+
+        glBegin(GL_QUADS)
+        glNormal3fv(plane.normal)
+        for c in corners:
+            glVertex3fv(c)
+        glEnd()
+
+        # Draw normal as line for debugging
+        glColor3f(1.0, 1.0, 0.0)
+        glBegin(GL_LINES)
+        glVertex3fv(pos)
+        glVertex3fv(pos + plane.normal * 0.2)
+        glEnd()
+        glColor3f(0.6, 0.6, 0.8)
+
+    glEnable(GL_TEXTURE_2D)
+
+
 def display():
     global input_handler, _projectors, _mirrors, _dome, _dome_img_width, _dome_img_height, _mirror_tex_width, _mirror_tex_height
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
@@ -197,6 +250,9 @@ def display():
     # Draw 3D models
     draw_models()
 
+    # Draw flat mirrors
+    draw_planes()
+
     glDisable(GL_TEXTURE_2D)
 
     # Draw projectors
@@ -226,14 +282,10 @@ def display():
     for i, projector in enumerate(_projectors):
         proj_pos = projector.position
         central_dir = normalize(projector.orientation)
+        wireframe_u = normalize(projector.u_axis)
+        wireframe_v = normalize(projector.v_axis)
 
-        # Get orthonormal basis for FOV
-        wireframe_u, wireframe_v = get_ortho_basis(central_dir)
-
-        # Distance to draw FOV (use 1.0 or distance to nearest mirror)
-        dist = 1.0
-        if i < len(_mirrors):
-            dist = np.linalg.norm(_mirrors[i].position - proj_pos)
+        dist = 0.5
 
         half_width = dist * np.tan(projector.vert_fov_rad / 2) * projector.image_aspect
         half_height = dist * np.tan(projector.vert_fov_rad / 2)
@@ -256,18 +308,35 @@ def display():
             glVertex3fv(corners[j])
             glVertex3fv(corners[(j + 1) % 4])
     glEnd()
+
+    glColor3f(0.0, 1.0, 0.0)
+    glLineWidth(3.0)
+    glBegin(GL_LINES)
+    for projector in _projectors:
+        proj_pos = projector.position
+        central_dir = normalize(projector.orientation)
+        wireframe_v = normalize(projector.v_axis)
+
+        arrow_start = proj_pos + central_dir * 0.5
+        arrow_end = arrow_start + wireframe_v * 0.15
+
+        glVertex3fv(arrow_start)
+        glVertex3fv(arrow_end)
+    glEnd()
+
     glLineWidth(1.0)
     glEnable(GL_TEXTURE_2D)
 
     # Debug: Draw ray paths from selected projector
-    if debug_rays and len(_projectors) > 0:
+    if debug_rays and debug_rays_enabled and len(_projectors) > 0:
         global first_draw
         i = min(global_config.sampling.get('debug_ray_projector_idx', 0), len(_projectors) - 1)
         projector = _projectors[i]
 
         proj_pos = projector.position
         central_dir = normalize(projector.orientation)
-        u, v = get_ortho_basis(central_dir)
+        u = normalize(projector.u_axis)
+        v = normalize(projector.v_axis)
         fov_rad = projector.vert_fov_rad / 2
         aspect_ratio = projector.image_aspect
 
@@ -277,55 +346,154 @@ def display():
         glDisable(GL_BLEND)
         glLineWidth(global_config.sampling.get('debug_ray_line_width', 2.0))
 
+        bounce_colors = [
+            (0.0, 1.0, 0.0),  # green - first bounce
+            (1.0, 1.0, 0.0),  # yellow - second bounce
+            (1.0, 0.5, 0.0),  # orange - third bounce
+            (1.0, 0.0, 0.0),  # red - fourth bounce
+            (1.0, 0.0, 1.0),  # magenta - fifth+
+        ]
+
         for su, sv in samples:
             dx = su * np.tan(fov_rad) * aspect_ratio
             dy = sv * np.tan(fov_rad)
             local_dir = central_dir + dx * u + dy * v
             ray_dir = normalize(local_dir)
-            ray = Ray(proj_pos, ray_dir)
 
-            # Find closest mirror hit
-            closest_t = float('inf')
-            closest_hit = None
-            closest_mirror = None
+            ray_origin = proj_pos.copy()
+            ray_direction = ray_dir.copy()
+            ray_intensity = 1.0
 
-            for mirror in _mirrors:
-                mirror_hit = ray_sphere_intersect(ray, mirror.position, mirror.radius)
-                if mirror_hit is not None:
-                    t_m, hit_pos = mirror_hit
-                    n = normalize(hit_pos - mirror.position)
-                    if np.dot(ray.direction, n) < 0 and t_m < closest_t:
-                        closest_t = t_m
+            max_bounces = global_config.sampling.get('max_bounces', 8)
+
+            for bounce in range(max_bounces):
+                ray = Ray(ray_origin, ray_direction)
+
+                # Find closest hit (planes, spherical mirrors, or dome)
+                closest_t = float('inf')
+                closest_hit = None
+                closest_normal = None
+                hit_type = None
+
+                hit_reflectivity = 0.0
+
+                # Check planes
+                for plane in _planes:
+                    half_w = plane.size[0] / 2
+                    half_h = plane.size[1] / 2
+                    result = ray_plane_intersect(ray, plane.position, plane.normal, half_w, half_h, plane.u_axis, plane.v_axis)
+                    if result is not None:
+                        t, hit_pos, normal = result
+                        if t > 0 and t < closest_t:
+                            closest_t = t
+                            closest_hit = hit_pos
+                            closest_normal = normal
+                            hit_reflectivity = plane.reflectivity
+                            hit_type = 'plane'
+
+                # Check spherical mirrors
+                for mirror in _mirrors:
+                    mirror_hit = ray_sphere_intersect(ray, mirror.position, mirror.radius)
+                    if mirror_hit is not None:
+                        t_m, hit_pos = mirror_hit
+                        n = normalize(hit_pos - mirror.position)
+                        if np.dot(ray.direction, n) < 0 and t_m < closest_t:
+                            closest_t = t_m
+                            closest_hit = hit_pos
+                            closest_normal = n
+                            hit_reflectivity = mirror.reflectivity
+                            hit_type = 'sphere'
+
+                # Check meshes
+                for model in _models:
+                    for face in model.faces:
+                        v0 = model.vertices[face[0]]
+                        v1 = model.vertices[face[1]]
+                        v2 = model.vertices[face[2]]
+
+                        edge1 = v1 - v0
+                        edge2 = v2 - v0
+                        h = np.cross(ray.direction, edge2)
+                        a = np.dot(edge1, h)
+
+                        if abs(a) < 1e-8:
+                            continue
+
+                        f = 1.0 / a
+                        s = ray.origin - v0
+                        u = f * np.dot(s, h)
+
+                        if u < 0.0 or u > 1.0:
+                            continue
+
+                        q = np.cross(s, edge1)
+                        v = f * np.dot(ray.direction, q)
+
+                        if v < 0.0 or u + v > 1.0:
+                            continue
+
+                        t_mesh = f * np.dot(edge2, q)
+
+                        if t_mesh > 0 and t_mesh < closest_t:
+                            closest_t = t_mesh
+                            closest_hit = ray.origin + ray.direction * t_mesh
+                            face_normal = normalize(np.cross(edge1, edge2))
+                            if np.dot(ray.direction, face_normal) > 0:
+                                closest_normal = -face_normal
+                            else:
+                                closest_normal = face_normal
+                            hit_reflectivity = model.reflectivity
+                            hit_type = 'mesh'
+
+                # Check dome (only if inside)
+                dome_hit = ray_sphere_intersect(ray, _dome.center, _dome.radius)
+                if dome_hit is not None:
+                    t_d, hit_pos = dome_hit
+                    n = normalize(hit_pos - _dome.center)
+                    if np.dot(ray.direction, n) > 0 and t_d < closest_t:
+                        closest_t = t_d
                         closest_hit = hit_pos
-                        closest_mirror = mirror
+                        closest_normal = n
+                        hit_reflectivity = _dome.reflectivity
+                        hit_type = 'dome'
 
-            if closest_hit is None:
-                if first_draw:
-                    print(f"Debug: Ray with su={su:.2f}, sv={sv:.2f} misses all mirrors")
-                continue
+                if closest_hit is None:
+                    if first_draw and bounce == 0:
+                        print(f"Debug: Ray with su={su:.2f}, sv={sv:.2f} misses all objects")
+                    break
 
-            # Draw projector to mirror (green)
-            glColor3f(0.0, 1.0, 0.0)
-            glBegin(GL_LINES)
-            glVertex3fv(proj_pos)
-            glVertex3fv(closest_hit)
-            glEnd()
+                # Calculate energy deposit
+                deposit = (1.0 - hit_reflectivity) * ray_intensity
 
-            # Reflect to dome
-            n = normalize(closest_hit - closest_mirror.position)
-            reflected_dir = reflect(ray.direction, n)
-            new_ray = Ray(closest_hit, reflected_dir)
-            dome_hit = ray_sphere_intersect(new_ray, _dome.center, _dome.radius)
-            if dome_hit is None:
-                continue
-            t_d, dome_pos = dome_hit
+                # Draw segment with brightness based on current intensity
+                color_idx = min(bounce, len(bounce_colors) - 1)
+                base_color = bounce_colors[color_idx]
+                brightness = ray_intensity
+                glColor3f(base_color[0] * brightness, base_color[1] * brightness, base_color[2] * brightness)
+                glBegin(GL_LINES)
+                glVertex3fv(ray_origin)
+                glVertex3fv(closest_hit)
+                glEnd()
 
-            # Draw mirror to dome (white)
-            glColor3f(1.0, 1.0, 1.0)
-            glBegin(GL_LINES)
-            glVertex3fv(closest_hit)
-            glVertex3fv(dome_pos)
-            glEnd()
+                # Draw bright spot at deposit location if significant
+                if deposit > 0.1:
+                    glPointSize(6.0)
+                    glColor3f(1.0, 1.0, 1.0)
+                    glBegin(GL_POINTS)
+                    glVertex3fv(closest_hit)
+                    glEnd()
+                    glPointSize(1.0)
+
+                # Update intensity for next bounce
+                ray_intensity *= hit_reflectivity
+
+                # Stop at dome, non-reflective surfaces, or low intensity
+                if hit_type == 'dome' or hit_reflectivity < 0.01 or ray_intensity < 0.01:
+                    break
+
+                # Reflect and continue
+                ray_direction = reflect(ray_direction, closest_normal)
+                ray_origin = closest_hit + closest_normal * 0.001  # offset to avoid self-intersection
 
         glLineWidth(1.0)
         glEnable(GL_TEXTURE_2D)
@@ -338,13 +506,15 @@ def display():
 
 def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], mesh_face_colors: np.ndarray = None, debug_rays: bool = True):
 
-    global input_handler, _projectors, _mirrors, _dome, _models, _mesh_face_colors, first_draw
+    global input_handler, _projectors, _mirrors, _planes, _dome, _models, _mesh_face_colors, first_draw
 
-    from models.scene_object import Sphere, Mesh
+    from models.scene_object import Sphere, Plane, Mesh
 
     _projectors = global_config.projectors
     # Mirrors are spheres that aren't the dome (not inside)
     _mirrors = [o for o in global_config.objects if isinstance(o, Sphere) and not o.inside]
+    # Flat mirrors are plane objects
+    _planes = [o for o in global_config.objects if isinstance(o, Plane)]
     _dome = global_config.dome
     # Models are mesh objects
     _models = [o for o in global_config.objects if isinstance(o, Mesh)]
@@ -380,6 +550,7 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     print("  Arrow keys:        Orbit")
     print("  v:                 Jump to viewer position")
     print("  c:                 Reset to dome center")
+    print("  d:                 Toggle debug rays")
     print("  q/ESC:             Quit")
     print(f"Viewer position: {global_config.viewer_position}")
     glutMainLoop()

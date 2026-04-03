@@ -115,6 +115,10 @@ class InputHandler:
         if key == b'q' or key == b'\x1b':
             sys.exit(0)
 
+        elif key == b'd':
+            import visualizer
+            visualizer.toggle_debug_rays()
+
         elif key == b'x':
             # Zoom in (decrease FOV)
             self.camera_fov *= 0.9

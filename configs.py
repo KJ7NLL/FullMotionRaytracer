@@ -40,11 +40,14 @@ class Projector:
     image_data: np.ndarray = field(default_factory=lambda: np.zeros((1, 1, 3)))
     image_width: int = 1
     image_height: int = 1
+    u_axis: np.ndarray = field(default_factory=lambda: np.array([1, 0, 0], dtype=np.float64))
+    v_axis: np.ndarray = field(default_factory=lambda: np.array([0, 0, 1], dtype=np.float64))
 
     def __post_init__(self):
         self.position = np.asarray(self.position, dtype=np.float64)
         self.orientation = np.asarray(self.orientation, dtype=np.float64)
         self.orientation = self.orientation / np.linalg.norm(self.orientation)
+        self._compute_axes()
 
         # Compute FOV from throw ratio
         # throw_ratio = distance / image_width
@@ -65,6 +68,19 @@ class Projector:
                 print(f"Warning: Could not load image {self.image_path}: {e}")
                 self.image_data = np.ones((100, 100, 3), dtype=np.float32)
                 self.image_height, self.image_width = 100, 100
+
+    def _compute_axes(self):
+        """Compute u_axis and v_axis from orientation with v pointing upward."""
+        world_up = np.array([0, 0, 1], dtype=np.float64)
+        self.u_axis = np.cross(world_up, self.orientation)
+
+        if np.linalg.norm(self.u_axis) < 0.001:
+            self.u_axis = np.array([1, 0, 0], dtype=np.float64)
+        else:
+            self.u_axis = self.u_axis / np.linalg.norm(self.u_axis)
+
+        self.v_axis = np.cross(self.orientation, self.u_axis)
+        self.v_axis = self.v_axis / np.linalg.norm(self.v_axis)
 
 
 class Config:
