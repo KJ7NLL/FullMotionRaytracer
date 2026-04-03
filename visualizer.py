@@ -5,8 +5,8 @@ from OpenGL.GLU import *
 from OpenGL.GLUT import *
 from OpenGL.GLUT import GLUT_BITMAP_8_BY_13
 
-from raytracer import ray_sphere_intersect, get_ortho_basis, reflect # Removed normalize
 from utils import normalize, Ray, rotation_matrix, ray_plane_intersect
+from utils import ray_sphere_intersect, get_ortho_basis, reflect
 from input_handler import InputHandler
 from models.projector import Projector
 from models.mirror import Mirror
