@@ -281,6 +281,7 @@ def create_slider_with_entry(parent, label_text, initial_value, from_val, to_val
 
     slider.config(command=on_slider_change)
     entry.bind('<Return>', on_entry_change)
+    entry.bind('<KP_Enter>', on_entry_change)
     entry.bind('<FocusOut>', on_entry_change)
 
     return slider, entry

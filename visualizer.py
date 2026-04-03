@@ -72,6 +72,117 @@ def _compute_scene_hash():
     return h.hexdigest()
 
 
+def _find_extreme_valid_rays(projector):
+    """
+    Find boundary of FOV region that hits spherical mirror.
+
+    Samples a 2D grid in FOV space, finds all rays that hit spherical mirror,
+    then returns only the boundary rays (outline of the valid region).
+
+    Returns list of (su, sv) samples forming the boundary.
+    """
+    proj_pos = projector.position
+    central_dir = normalize(projector.orientation)
+    u = normalize(projector.u_axis)
+    v = normalize(projector.v_axis)
+    fov_rad = projector.vert_fov_rad / 2
+    aspect_ratio = projector.image_aspect
+
+    def ray_hits_sphere(su, sv):
+        """Check if ray eventually hits a spherical mirror."""
+        dx = su * np.tan(fov_rad) * aspect_ratio
+        dy = sv * np.tan(fov_rad)
+        local_dir = central_dir + dx * u + dy * v
+        ray_dir = normalize(local_dir)
+        ray_origin = proj_pos.copy()
+
+        max_bounces = 10
+        for bounce in range(max_bounces):
+            ray = Ray(ray_origin, ray_dir)
+            closest_t = float('inf')
+            closest_hit = None
+            closest_normal = None
+            hit_type = None
+
+            # Check planes
+            for plane in _planes:
+                half_w = plane.size[0] / 2
+                half_h = plane.size[1] / 2
+                result = ray_plane_intersect(ray, plane.position, plane.normal, half_w, half_h, plane.u_axis, plane.v_axis)
+                if result is not None:
+                    t, hit_pos, normal = result
+                    if t > 0 and t < closest_t:
+                        closest_t = t
+                        closest_hit = hit_pos
+                        closest_normal = normal
+                        hit_type = 'plane'
+
+            # Check spherical mirrors
+            for mirror in _mirrors:
+                mirror_hit = ray_sphere_intersect(ray, mirror.position, mirror.radius)
+                if mirror_hit is not None:
+                    t_m, hit_pos = mirror_hit
+                    n = normalize(hit_pos - mirror.position)
+                    if np.dot(ray_dir, n) < 0 and t_m > 0 and t_m < closest_t:
+                        closest_t = t_m
+                        closest_hit = hit_pos
+                        closest_normal = n
+                        hit_type = 'sphere'
+
+            if hit_type == 'sphere':
+                return True
+
+            if closest_hit is None:
+                return False
+
+            # Reflect and continue
+            ray_dir = reflect(ray_dir, closest_normal)
+            ray_origin = closest_hit + closest_normal * 0.001
+
+        return False
+
+    # Sample 2D grid in FOV space
+    grid_res = 40
+    hit_grid = np.zeros((grid_res, grid_res), dtype=bool)
+
+    for i in range(grid_res):
+        for j in range(grid_res):
+            su = -1.0 + 2.0 * i / (grid_res - 1)
+            sv = -1.0 + 2.0 * j / (grid_res - 1)
+            hit_grid[i, j] = ray_hits_sphere(su, sv)
+
+    # Find boundary pixels (pixels that hit but have neighbor that doesn't)
+    boundary_samples = []
+
+    for i in range(grid_res):
+        for j in range(grid_res):
+            if not hit_grid[i, j]:
+                continue
+
+            # Check if on boundary (has a non-hit neighbor)
+            is_boundary = False
+            for di in [-1, 0, 1]:
+                for dj in [-1, 0, 1]:
+                    if di == 0 and dj == 0:
+                        continue
+                    ni, nj = i + di, j + dj
+                    if ni < 0 or ni >= grid_res or nj < 0 or nj >= grid_res:
+                        is_boundary = True
+                        break
+                    if not hit_grid[ni, nj]:
+                        is_boundary = True
+                        break
+                if is_boundary:
+                    break
+
+            if is_boundary:
+                su = -1.0 + 2.0 * i / (grid_res - 1)
+                sv = -1.0 + 2.0 * j / (grid_res - 1)
+                boundary_samples.append((su, sv))
+
+    return boundary_samples if boundary_samples else [(0.0, 0.0)]
+
+
 def _compute_debug_ray_paths():
     """Compute debug ray paths and return list of segments to draw."""
     segments = []  # list of (start, end, color)
@@ -90,7 +201,8 @@ def _compute_debug_ray_paths():
     fov_rad = projector.vert_fov_rad / 2
     aspect_ratio = projector.image_aspect
 
-    samples = global_config.sampling.get('debug_ray_samples', [[0, 0]])
+    # Find extreme valid rays automatically
+    samples = _find_extreme_valid_rays(projector)
 
     bounce_colors = [
         (0.0, 1.0, 0.0),  # green
