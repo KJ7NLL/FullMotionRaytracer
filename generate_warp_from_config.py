@@ -105,8 +105,10 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
         dome_point: 3D point on dome (or None if no hit or no spherical mirror bounce)
     """
     # Convert pixel coords to NDC [-1, 1]
+    # U: left-to-right maps to -1 to +1
+    # V: top-to-bottom maps to +1 to -1 (matches raytracer convention)
     ndc_u = proj_pixel_u * 2.0 - 1.0
-    ndc_v = proj_pixel_v * 2.0 - 1.0
+    ndc_v = 1.0 - proj_pixel_v * 2.0
 
     # Projector FOV
     tan_half_fov_v = np.tan(projector.vert_fov_rad / 2.0)
@@ -127,8 +129,9 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
 
     ray_origin = projector.position.copy()
 
-    # Track whether we've bounced off a spherical mirror
-    hit_spherical_mirror = False
+    # Track bounce sequence: valid path is plane -> sphere -> dome (exactly 2 bounces)
+    # Any other path (multiple plane bounces, direct dome hit, etc.) is invalid
+    bounce_sequence = []
 
     # Trace through scene with bounces
     max_bounces = 10
@@ -162,8 +165,8 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
 
         # If dome is closer than any object, we hit dome
         if t_dome < closest_t:
-            # Only return dome point if we bounced off a spherical mirror
-            if hit_spherical_mirror:
+            # Valid path: exactly [Plane, Sphere] before dome
+            if bounce_sequence == ['Plane', 'Sphere']:
                 return dome_point
             else:
                 return None
@@ -172,12 +175,19 @@ def trace_projector_ray_to_dome(proj_pixel_u, proj_pixel_v, projector, objects, 
         if closest_t == np.inf:
             return None
 
-        # Hit an object - check if it's a spherical mirror
+        # Track what we hit
         if isinstance(closest_obj, Sphere):
-            hit_spherical_mirror = True
+            bounce_sequence.append('Sphere')
             normal = (closest_point - closest_obj.position) / closest_obj.radius
         elif isinstance(closest_obj, Plane):
+            bounce_sequence.append('Plane')
             normal = closest_obj.normal
+
+        # Invalid if we hit more than one plane (infinity mirror) or wrong sequence
+        if bounce_sequence.count('Plane') > 1:
+            return None
+        if len(bounce_sequence) >= 2 and bounce_sequence != ['Plane', 'Sphere']:
+            return None
 
         # Reflect and continue
         ray_dir = reflect_ray(ray_dir, normal)
