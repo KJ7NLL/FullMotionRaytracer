@@ -12,11 +12,14 @@ Prioritizes coverage of upper half of spherical mirrors.
 """
 
 import numpy as np
-import yaml
-from scipy.optimize import minimize
+from ruamel.yaml import YAML
+from scipy.optimize import differential_evolution
 from dataclasses import dataclass
 from typing import List, Tuple
 import argparse
+import multiprocessing as mp
+from functools import partial
+import copy
 
 
 @dataclass
@@ -24,19 +27,36 @@ class OptimizationConfig:
     """Configuration for optimization."""
     projector_width: int = 256
     projector_height: int = 144
-    upper_half_weight: float = 2.0
+    upper_half_weight: float = 4.0
+    mirror_z_weight: float = 0.1  # Bonus for lower Z (less important than upper coverage)
 
 
-def load_config(config_path: str = 'config.yaml') -> dict:
-    """Load configuration from YAML file."""
+def get_yaml_instance() -> YAML:
+    """Create configured YAML instance for round-trip preservation."""
+    yml = YAML()
+    yml.preserve_quotes = True
+    yml.default_flow_style = False
+    yml.width = 4096  # Prevent line wrapping
+    return yml
+
+
+def load_config(config_path: str = 'config.yaml') -> Tuple[dict, YAML]:
+    """
+    Load configuration from YAML file with format preservation.
+
+    Returns:
+        config: Configuration dictionary (ruamel.yaml CommentedMap)
+        yml: YAML instance for saving
+    """
+    yml = get_yaml_instance()
     with open(config_path, 'r') as f:
-        return yaml.safe_load(f)
+        return yml.load(f), yml
 
 
-def save_config(config: dict, config_path: str = 'config.yaml') -> None:
-    """Save configuration to YAML file."""
+def save_config(config: dict, config_path: str, yml: YAML) -> None:
+    """Save configuration to YAML file preserving original format."""
     with open(config_path, 'w') as f:
-        yaml.dump(config, f, default_flow_style=None, sort_keys=False)
+        yml.dump(config, f)
 
 
 def normalize(v: np.ndarray) -> np.ndarray:
@@ -70,11 +90,40 @@ def get_projectors(config: dict) -> List[dict]:
     return config.get('projectors', [])
 
 
+def extract_current_params(config: dict) -> Tuple[float, float, float]:
+    """
+    Extract current optimization parameters from config.
+
+    Returns:
+        (projector_pitch_deg, flat_mirror_z, flat_mirror_pitch_deg)
+    """
+    # Get first projector orientation to compute pitch
+    projectors = get_projectors(config)
+    if projectors:
+        orientation = np.array(projectors[0]['orientation'])
+        proj_pitch = np.degrees(np.arcsin(orientation[2] / np.linalg.norm(orientation)))
+    else:
+        proj_pitch = 15.0
+
+    # Get first flat mirror Z and normal to compute pitch
+    flat_mirrors = get_flat_mirrors(config)
+    if flat_mirrors:
+        mirror_z = flat_mirrors[0]['position'][2]
+        normal = np.array(flat_mirrors[0]['normal'])
+        mirror_pitch = np.degrees(np.arcsin(normal[2] / np.linalg.norm(normal)))
+    else:
+        mirror_z = -0.1
+        mirror_pitch = 8.0
+
+    return proj_pitch, mirror_z, mirror_pitch
+
+
 def apply_parameters(
     config: dict,
     projector_pitch_deg: float,
     flat_mirror_z: float,
-    flat_mirror_pitch_deg: float
+    flat_mirror_pitch_deg: float,
+    in_place: bool = False
 ) -> dict:
     """
     Apply optimization parameters to config.
@@ -84,41 +133,51 @@ def apply_parameters(
         projector_pitch_deg: Pitch angle for all projectors (degrees from horizontal)
         flat_mirror_z: Z position for all flat mirrors
         flat_mirror_pitch_deg: Pitch angle for all flat mirrors (degrees, affects normal z)
+        in_place: If True, modify config in-place (for final save with ruamel.yaml).
+                  If False, work on a deep copy (for optimization iterations).
 
     Returns:
         Modified config dictionary
     """
-    config = yaml.safe_load(yaml.dump(config))
+    if not in_place:
+        config = copy.deepcopy(config)
 
     # Set viewer position to dome center for optimization
     dome_center = [0.0, 0.0, 0.0]
     for obj in config.get('objects', []):
         if obj.get('type') == 'sphere' and obj.get('inside', False):
-            dome_center = obj.get('position', [0.0, 0.0, 0.0])
+            pos = obj.get('position', [0.0, 0.0, 0.0])
+            dome_center = [float(pos[0]), float(pos[1]), float(pos[2])]
             break
-    config['viewer_position'] = dome_center
+
+    # Update viewer_position in-place to preserve formatting
+    for i in range(3):
+        config['viewer_position'][i] = dome_center[i]
 
     projectors = get_projectors(config)
     for proj in projectors:
         pos = np.array(proj['position'])
 
-        # Compute horizontal direction from projector position (pointing inward/upward)
-        horizontal_dir = -pos[:2]
+        # Compute horizontal direction pointing outward from center (toward flat mirrors)
+        horizontal_dir = pos[:2]
         horizontal_dir = horizontal_dir / (np.linalg.norm(horizontal_dir) + 1e-10)
 
         # Apply pitch: rotate from horizontal toward +z
         pitch_rad = np.radians(projector_pitch_deg)
-        orientation = np.array([
+        orientation = normalize(np.array([
             horizontal_dir[0] * np.cos(pitch_rad),
             horizontal_dir[1] * np.cos(pitch_rad),
             np.sin(pitch_rad)
-        ])
-        proj['orientation'] = normalize(orientation).tolist()
+        ]))
+
+        # Update in-place to preserve ruamel.yaml formatting
+        for i in range(3):
+            proj['orientation'][i] = float(orientation[i])
 
     flat_mirrors = get_flat_mirrors(config)
     for plane in flat_mirrors:
-        # Update z position
-        plane['position'][2] = flat_mirror_z
+        # Update z position in-place
+        plane['position'][2] = float(flat_mirror_z)
 
         # Compute base normal (pointing inward horizontally)
         pos = np.array(plane['position'][:2])
@@ -126,12 +185,15 @@ def apply_parameters(
 
         # Apply pitch: tilt normal upward
         pitch_rad = np.radians(flat_mirror_pitch_deg)
-        normal = np.array([
+        normal = normalize(np.array([
             base_normal_xy[0] * np.cos(pitch_rad),
             base_normal_xy[1] * np.cos(pitch_rad),
             np.sin(pitch_rad)
-        ])
-        plane['normal'] = normalize(normal).tolist()
+        ]))
+
+        # Update in-place to preserve ruamel.yaml formatting
+        for i in range(3):
+            plane['normal'][i] = float(normal[i])
 
     return config
 
@@ -216,13 +278,23 @@ def trace_ray_to_spherical_mirror(
     ray_origin: np.ndarray,
     ray_dir: np.ndarray,
     flat_mirrors: List[dict],
-    spherical_mirrors: List[dict]
+    target_mirror_center: np.ndarray,
+    target_mirror_radius: float
 ) -> Tuple[np.ndarray, bool]:
     """
-    Trace ray through flat mirror to spherical mirror.
+    Trace ray through flat mirror to a specific spherical mirror.
+
+    Only counts hits on the target mirror (nearest to projector).
+
+    Args:
+        ray_origin: Ray start position
+        ray_dir: Ray direction
+        flat_mirrors: List of flat mirror objects
+        target_mirror_center: Center of the target spherical mirror
+        target_mirror_radius: Radius of the target spherical mirror
 
     Returns:
-        hit_point: Point on spherical mirror (or None)
+        hit_point: Point on target spherical mirror (or None)
         is_upper_half: Whether hit is on upper half (z > mirror center z)
     """
     # First check flat mirror hit
@@ -249,17 +321,66 @@ def trace_ray_to_spherical_mirror(
     reflected_dir = reflect_ray(ray_dir, closest_normal)
     reflected_origin = closest_point + reflected_dir * 0.001
 
-    # Check spherical mirror hit
-    for mirror in spherical_mirrors:
-        center = np.array(mirror['position'])
-        radius = mirror['radius']
-
-        t, hit_point = intersect_ray_sphere(reflected_origin, reflected_dir, center, radius)
-        if hit_point is not None:
-            is_upper = hit_point[2] > center[2]
-            return hit_point, is_upper
+    # Check only the target spherical mirror
+    t, hit_point = intersect_ray_sphere(
+        reflected_origin, reflected_dir, target_mirror_center, target_mirror_radius
+    )
+    if hit_point is not None:
+        is_upper = hit_point[2] > target_mirror_center[2]
+        return hit_point, is_upper
 
     return None, False
+
+
+def process_projector_row(
+    args: Tuple[int, dict, List[dict], np.ndarray, float, np.ndarray, float, int]
+) -> Tuple[int, int]:
+    """Process a single row for a projector. Returns (hits, upper_hits)."""
+    (row, proj_data, flat_mirrors, target_mirror_center, target_mirror_radius,
+     dome_center, dome_radius, width) = args
+
+    pos = proj_data['pos']
+    orientation = proj_data['orientation']
+    u_axis = proj_data['u_axis']
+    v_axis = proj_data['v_axis']
+    tan_half_fov_h = proj_data['tan_half_fov_h']
+    tan_half_fov_v = proj_data['tan_half_fov_v']
+    height = proj_data['height']
+
+    hits = 0
+    upper_hits = 0
+
+    for col in range(width):
+        proj_u = (col + 0.5) / width
+        proj_v = (row + 0.5) / height
+
+        ndc_u = proj_u * 2.0 - 1.0
+        ndc_v = 1.0 - proj_v * 2.0
+
+        local_x = ndc_u * tan_half_fov_h
+        local_y = ndc_v * tan_half_fov_v
+
+        ray_dir = normalize(orientation + local_x * u_axis + local_y * v_axis)
+
+        hit_point, is_upper = trace_ray_to_spherical_mirror(
+            pos, ray_dir, flat_mirrors, target_mirror_center, target_mirror_radius
+        )
+
+        if hit_point is not None:
+            mirror_normal = normalize(hit_point - target_mirror_center)
+            reflected_dir = reflect_ray(ray_dir, mirror_normal)
+            reflected_origin = hit_point + reflected_dir * 0.001
+
+            t_dome, dome_hit = intersect_ray_sphere(
+                reflected_origin, reflected_dir, dome_center, dome_radius, inside=True
+            )
+
+            if dome_hit is not None:
+                hits += 1
+                if is_upper:
+                    upper_hits += 1
+
+    return hits, upper_hits
 
 
 def compute_coverage(
@@ -267,7 +388,7 @@ def compute_coverage(
     opt_config: OptimizationConfig
 ) -> Tuple[float, float, float]:
     """
-    Compute coverage percentage for given configuration.
+    Compute coverage percentage for given configuration using parallel processing.
 
     Returns:
         total_coverage: Overall coverage percentage
@@ -290,12 +411,14 @@ def compute_coverage(
     dome_center = np.array(dome['position'])
     dome_radius = dome['radius']
 
+    width = opt_config.projector_width
+    height = opt_config.projector_height
+
     total_rays = 0
     total_hits = 0
     upper_hits = 0
 
-    width = opt_config.projector_width
-    height = opt_config.projector_height
+    num_workers = mp.cpu_count()
 
     for proj in projectors:
         pos = np.array(proj['position'])
@@ -307,7 +430,6 @@ def compute_coverage(
         tan_half_fov_v = np.tan(vert_fov_rad / 2.0)
         tan_half_fov_h = tan_half_fov_v * aspect
 
-        # Compute basis vectors
         world_up = np.array([0, 0, 1])
         u_axis = np.cross(world_up, orientation)
         if np.linalg.norm(u_axis) < 0.001:
@@ -316,56 +438,52 @@ def compute_coverage(
             u_axis = normalize(u_axis)
         v_axis = normalize(np.cross(orientation, u_axis))
 
-        for row in range(height):
-            for col in range(width):
-                proj_u = (col + 0.5) / width
-                proj_v = (row + 0.5) / height
+        # Find nearest spherical mirror to this projector
+        target_mirror = None
+        min_dist = np.inf
+        for mirror in spherical_mirrors:
+            mirror_pos = np.array(mirror['position'])
+            dist = np.linalg.norm(pos - mirror_pos)
+            if dist < min_dist:
+                min_dist = dist
+                target_mirror = mirror
 
-                ndc_u = proj_u * 2.0 - 1.0
-                ndc_v = 1.0 - proj_v * 2.0
+        if target_mirror is None:
+            continue
 
-                local_x = ndc_u * tan_half_fov_h
-                local_y = ndc_v * tan_half_fov_v
+        target_mirror_center = np.array(target_mirror['position'])
+        target_mirror_radius = target_mirror['radius']
 
-                ray_dir = normalize(orientation + local_x * u_axis + local_y * v_axis)
+        proj_data = {
+            'pos': pos,
+            'orientation': orientation,
+            'u_axis': u_axis,
+            'v_axis': v_axis,
+            'tan_half_fov_h': tan_half_fov_h,
+            'tan_half_fov_v': tan_half_fov_v,
+            'height': height
+        }
 
-                # Trace to spherical mirror via flat mirror
-                hit_point, is_upper = trace_ray_to_spherical_mirror(
-                    pos, ray_dir, flat_mirrors, spherical_mirrors
-                )
+        args_list = [
+            (row, proj_data, flat_mirrors, target_mirror_center, target_mirror_radius,
+             dome_center, dome_radius, width)
+            for row in range(height)
+        ]
 
-                total_rays += 1
+        with mp.Pool(num_workers) as pool:
+            results = pool.map(process_projector_row, args_list)
 
-                if hit_point is not None:
-                    # Reflect off spherical mirror toward dome
-                    mirror_center = None
-                    for m in spherical_mirrors:
-                        c = np.array(m['position'])
-                        if np.linalg.norm(hit_point - c) < m['radius'] + 0.01:
-                            mirror_center = c
-                            break
+        for hits, upper in results:
+            total_hits += hits
+            upper_hits += upper
 
-                    if mirror_center is not None:
-                        mirror_normal = normalize(hit_point - mirror_center)
-                        reflected_dir = reflect_ray(ray_dir, mirror_normal)
-                        reflected_origin = hit_point + reflected_dir * 0.001
-
-                        t_dome, dome_hit = intersect_ray_sphere(
-                            reflected_origin, reflected_dir, dome_center, dome_radius, inside=True
-                        )
-
-                        if dome_hit is not None:
-                            total_hits += 1
-                            if is_upper:
-                                upper_hits += 1
+        total_rays += width * height
 
     if total_rays == 0:
         return 0.0, 0.0, 0.0
 
     total_coverage = 100.0 * total_hits / total_rays
     upper_coverage = 100.0 * upper_hits / total_rays
-
-    # Weighted coverage prioritizes upper half
     weighted_coverage = total_coverage + opt_config.upper_half_weight * upper_coverage
 
     return total_coverage, upper_coverage, weighted_coverage
@@ -379,13 +497,15 @@ def objective_function(
     """
     Objective function for optimization (to minimize).
 
+    Combines coverage with Z-height penalty. Lower Z is better.
+
     Args:
         params: [projector_pitch_deg, flat_mirror_z, flat_mirror_pitch_deg]
         config: Base configuration
         opt_config: Optimization configuration
 
     Returns:
-        Negative weighted coverage (for minimization)
+        Negative weighted score (for minimization)
     """
     projector_pitch_deg = params[0]
     flat_mirror_z = params[1]
@@ -397,55 +517,81 @@ def objective_function(
 
     total_cov, upper_cov, weighted_cov = compute_coverage(modified_config, opt_config)
 
+    # Z penalty: lower Z (more negative) is better
+    # Negate so that lower Z gives positive contribution
+    # Scale by 100 to match coverage percentage scale
+    z_bonus = -opt_config.mirror_z_weight * flat_mirror_z * 100.0
+
+    final_score = weighted_cov + z_bonus
+
     print(f"  pitch={projector_pitch_deg:6.2f}° z={flat_mirror_z:6.3f} "
           f"mirror_pitch={flat_mirror_pitch_deg:6.2f}° -> "
-          f"total={total_cov:5.1f}% upper={upper_cov:5.1f}% weighted={weighted_cov:5.1f}")
+          f"total={total_cov:5.1f}% upper={upper_cov:5.1f}% z_bonus={z_bonus:+5.1f} "
+          f"final={final_score:5.1f}")
 
-    return -weighted_cov
+    return -final_score
 
 
 def optimize(
     config_path: str = 'config.yaml',
-    initial_projector_pitch: float = 15.0,
-    initial_mirror_z: float = -0.1,
-    initial_mirror_pitch: float = 8.0
-) -> dict:
+    initial_projector_pitch: float = None,
+    initial_mirror_z: float = None,
+    initial_mirror_pitch: float = None
+) -> Tuple[dict, YAML]:
     """
-    Run simplex optimization to find optimal parameters.
+    Run optimization to find optimal parameters.
+
+    Args:
+        config_path: Path to config file
+        initial_projector_pitch: Override pitch (None = read from config)
+        initial_mirror_z: Override Z (None = read from config)
+        initial_mirror_pitch: Override mirror pitch (None = read from config)
 
     Returns:
-        Optimized configuration dictionary
+        Tuple of (optimized config, YAML instance for saving)
     """
-    config = load_config(config_path)
+    config, yml = load_config(config_path)
     opt_config = OptimizationConfig()
+
+    # Extract current values from config as defaults
+    cfg_pitch, cfg_z, cfg_mirror_pitch = extract_current_params(config)
+
+    initial_params = np.array([
+        initial_projector_pitch if initial_projector_pitch is not None else cfg_pitch,
+        initial_mirror_z if initial_mirror_z is not None else cfg_z,
+        initial_mirror_pitch if initial_mirror_pitch is not None else cfg_mirror_pitch
+    ])
 
     print("Starting coverage optimization...")
     print(f"Resolution: {opt_config.projector_width}x{opt_config.projector_height}")
     print(f"Upper half weight: {opt_config.upper_half_weight}")
+    print(f"Mirror Z weight: {opt_config.mirror_z_weight}")
     print()
 
-    initial_params = np.array([
-        initial_projector_pitch,
-        initial_mirror_z,
-        initial_mirror_pitch
-    ])
+    # Parameter bounds: (projector_pitch, flat_mirror_z, flat_mirror_pitch)
+    bounds = [
+        (0.0, 45.0),    # projector pitch: 0° to 45°
+        (-0.5, 0.0),    # flat mirror Z: -0.5m to 0m (below origin)
+        (-20.0, 45.0),  # flat mirror pitch: -20° to 45°
+    ]
 
     print("Initial parameters:")
     objective_function(initial_params, config, opt_config)
     print()
 
-    print("Optimizing with Nelder-Mead simplex...")
-    result = minimize(
+    print("Optimizing with Differential Evolution (global)...")
+    print(f"Bounds: pitch={bounds[0]}, z={bounds[1]}, mirror_pitch={bounds[2]}")
+    result = differential_evolution(
         objective_function,
-        initial_params,
+        bounds=bounds,
         args=(config, opt_config),
-        method='Nelder-Mead',
-        options={
-            'maxiter': 100,
-            'xatol': 0.5,
-            'fatol': 0.1,
-            'disp': True
-        }
+        maxiter=10000,
+        popsize=10,
+        mutation=(0.5, 1.0),
+        recombination=0.7,
+        seed=42,
+        disp=True,
+        polish=False
     )
 
     print()
@@ -456,11 +602,12 @@ def optimize(
     print(f"  Flat mirror pitch: {result.x[2]:.2f}°")
     print(f"  Weighted coverage: {-result.fun:.1f}")
 
-    optimized_config = apply_parameters(
-        config, result.x[0], result.x[1], result.x[2]
+    # Apply final parameters in-place to preserve ruamel.yaml formatting
+    apply_parameters(
+        config, result.x[0], result.x[1], result.x[2], in_place=True
     )
 
-    return optimized_config
+    return config, yml
 
 
 def main():
@@ -480,20 +627,20 @@ def main():
     parser.add_argument(
         '--projector-pitch', '-p',
         type=float,
-        default=15.0,
-        help='Initial projector pitch in degrees (default: 15.0)'
+        default=None,
+        help='Initial projector pitch in degrees (default: from config)'
     )
     parser.add_argument(
         '--mirror-z', '-z',
         type=float,
-        default=-0.1,
-        help='Initial flat mirror Z position (default: -0.1)'
+        default=None,
+        help='Initial flat mirror Z position (default: from config)'
     )
     parser.add_argument(
         '--mirror-pitch', '-m',
         type=float,
-        default=8.0,
-        help='Initial flat mirror pitch in degrees (default: 8.0)'
+        default=None,
+        help='Initial flat mirror pitch in degrees (default: from config)'
     )
     parser.add_argument(
         '--dry-run', '-n',
@@ -503,7 +650,7 @@ def main():
 
     args = parser.parse_args()
 
-    optimized_config = optimize(
+    optimized_config, yml = optimize(
         config_path=args.config,
         initial_projector_pitch=args.projector_pitch,
         initial_mirror_z=args.mirror_z,
@@ -512,7 +659,7 @@ def main():
 
     if not args.dry_run:
         output_path = args.output if args.output else args.config
-        save_config(optimized_config, output_path)
+        save_config(optimized_config, output_path, yml)
         print(f"\nSaved optimized config to: {output_path}")
     else:
         print("\nDry run - config not saved")
