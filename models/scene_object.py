@@ -84,18 +84,19 @@ class Plane(SceneObject):
         self._compute_axes()
 
     def _compute_axes(self):
-        """Compute local u/v axes from rotation."""
-        from utils import rotation_matrix
+        """Compute local u/v axes from normal vector."""
+        # Use config normal (already normalized in __post_init__)
+        # Compute u_axis and v_axis perpendicular to normal
 
-        R_roll = rotation_matrix('z', self.rotation[0])
-        R_pitch = rotation_matrix('x', self.rotation[1])
-        R_yaw = rotation_matrix('y', self.rotation[2])
-        R = R_yaw @ R_pitch @ R_roll
+        world_up = np.array([0.0, 0.0, 1.0])
+        if np.abs(np.dot(self.normal, world_up)) > 0.999:
+            world_up = np.array([1.0, 0.0, 0.0])
 
-        # Local axes
-        self.u_axis = R @ np.array([1.0, 0.0, 0.0])
-        self.v_axis = R @ np.array([0.0, 1.0, 0.0])
-        self.normal = R @ np.array([0.0, 0.0, 1.0])
+        self.u_axis = np.cross(world_up, self.normal)
+        self.u_axis = self.u_axis / np.linalg.norm(self.u_axis)
+
+        self.v_axis = np.cross(self.normal, self.u_axis)
+        self.v_axis = self.v_axis / np.linalg.norm(self.v_axis)
 
 
 @dataclass
