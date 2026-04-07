@@ -687,6 +687,39 @@ def compute_projection():
     dome_image.reshape(-1, 3)[mask] = (dome_colors[mask] / dome_hits[mask, np.newaxis]).astype(np.float32)
     dome_image = np.clip(dome_image, 0, 1)
 
+    # Fill gaps: propagate colors to black pixels from colored neighbors
+    # Compute fill radius based on resolution ratio
+    pixels_per_ray = max(output_w / u_samples, output_h / v_samples)
+    fill_iterations = int(np.ceil(pixels_per_ray))
+    print(f"Gap fill: {fill_iterations} iterations (pixels per ray: {pixels_per_ray:.1f})")
+
+    colored_mask = np.any(dome_image > 0, axis=2)
+    for iteration in range(fill_iterations):
+        # Find black pixels adjacent to colored pixels
+        black_mask = ~colored_mask
+
+        # Pad for neighbor access
+        padded_image = np.pad(dome_image, ((1, 1), (1, 1), (0, 0)), mode='edge')
+        padded_mask = np.pad(colored_mask, ((1, 1), (1, 1)), mode='constant', constant_values=False)
+
+        # Sum of colored neighbors and count
+        neighbor_sum = np.zeros_like(dome_image)
+        neighbor_count = np.zeros((output_h, output_w), dtype=np.float32)
+
+        for dy, dx in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]:
+            shifted_mask = padded_mask[1+dy:output_h+1+dy, 1+dx:output_w+1+dx]
+            shifted_color = padded_image[1+dy:output_h+1+dy, 1+dx:output_w+1+dx]
+            neighbor_sum += shifted_color * shifted_mask[:, :, np.newaxis]
+            neighbor_count += shifted_mask.astype(np.float32)
+
+        # Fill black pixels that have colored neighbors
+        fill_mask = black_mask & (neighbor_count > 0)
+        if not np.any(fill_mask):
+            break
+
+        dome_image[fill_mask] = (neighbor_sum[fill_mask] / neighbor_count[fill_mask, np.newaxis])
+        colored_mask[fill_mask] = True
+
     # Normalize mesh colors
     mesh_face_colors = np.zeros((n_tris, 3), dtype=np.float32)
     mask = mesh_tri_hits > 0
