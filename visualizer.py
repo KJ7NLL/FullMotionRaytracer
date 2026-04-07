@@ -260,46 +260,8 @@ def _compute_debug_ray_paths():
                         hit_reflectivity = mirror.reflectivity
                         hit_type = 'sphere'
 
-            # Check meshes
-            for model in _models:
-                for face in model.faces:
-                    v0 = model.vertices[face[0]]
-                    v1 = model.vertices[face[1]]
-                    v2 = model.vertices[face[2]]
-
-                    edge1 = v1 - v0
-                    edge2 = v2 - v0
-                    h = np.cross(ray.direction, edge2)
-                    a = np.dot(edge1, h)
-
-                    if abs(a) < 1e-8:
-                        continue
-
-                    f = 1.0 / a
-                    s = ray.origin - v0
-                    u_bary = f * np.dot(s, h)
-
-                    if u_bary < 0.0 or u_bary > 1.0:
-                        continue
-
-                    q = np.cross(s, edge1)
-                    v_bary = f * np.dot(ray.direction, q)
-
-                    if v_bary < 0.0 or u_bary + v_bary > 1.0:
-                        continue
-
-                    t_mesh = f * np.dot(edge2, q)
-
-                    if t_mesh > 0 and t_mesh < closest_t:
-                        closest_t = t_mesh
-                        closest_hit = ray.origin + ray.direction * t_mesh
-                        face_normal = normalize(np.cross(edge1, edge2))
-                        if np.dot(ray.direction, face_normal) > 0:
-                            closest_normal = -face_normal
-                        else:
-                            closest_normal = face_normal
-                        hit_reflectivity = model.reflectivity
-                        hit_type = 'mesh'
+            # Skip mesh checking for debug rays - too slow in Python
+            # Meshes don't affect ray path visualization significantly
 
             # Check dome
             dome_hit = ray_sphere_intersect(ray, _dome.center, _dome.radius)
@@ -395,37 +357,26 @@ def reshape(width: int, height: int):
     glViewport(0, 0, width, height)
     update_projection()
 
+_model_display_list = None
+_model_display_list_built = False
+
+
 def init_model_display_lists():
-    """Create OpenGL display lists for all models."""
-    if not _models:
-        return
-
-    for model in _models:
-        if len(model.faces) == 0:
-            continue
-
-        model.display_list_id = glGenLists(1)
-        glNewList(model.display_list_id, GL_COMPILE)
-
-        glBegin(GL_TRIANGLES)
-        for face_idx, face in enumerate(model.faces):
-            normal = model.face_normals[face_idx]
-            glNormal3fv(normal)
-            for vert_idx in face:
-                glVertex3fv(model.vertices[vert_idx])
-        glEnd()
-
-        glEndList()
-
-
-def draw_models():
-    """Render 3D models with per-face projected colors."""
-    global _mesh_face_colors
+    """Create OpenGL display lists for all models with baked colors."""
+    global _model_display_list, _model_display_list_built
 
     if not _models:
+        _model_display_list_built = True
         return
 
-    glDisable(GL_TEXTURE_2D)
+    total_faces = sum(len(m.faces) for m in _models)
+    print(f"Building model cache ({total_faces} triangles)...")
+
+    if _model_display_list is not None:
+        glDeleteLists(_model_display_list, 1)
+
+    _model_display_list = glGenLists(1)
+    glNewList(_model_display_list, GL_COMPILE)
 
     tri_offset = 0
     for model in _models:
@@ -436,11 +387,9 @@ def draw_models():
 
         glBegin(GL_TRIANGLES)
         for face_idx, face in enumerate(model.faces):
-            # Get face color from raytraced results
             if _mesh_face_colors is not None and tri_offset + face_idx < len(_mesh_face_colors):
                 color = _mesh_face_colors[tri_offset + face_idx]
-                # Use color if it has any projected light, otherwise use dark gray
-                if np.max(color) > 0.01:
+                if color[0] > 0.01 or color[1] > 0.01 or color[2] > 0.01:
                     glColor3f(color[0], color[1], color[2])
                 else:
                     glColor3f(0.1, 0.1, 0.1)
@@ -454,6 +403,25 @@ def draw_models():
         glEnd()
 
         tri_offset += len(model.faces)
+
+    glEndList()
+    _model_display_list_built = True
+
+
+def draw_models():
+    """Render 3D models using cached display list."""
+    global _model_display_list_built
+
+    if not _models:
+        return
+
+    if not _model_display_list_built:
+        init_model_display_lists()
+
+    glDisable(GL_TEXTURE_2D)
+
+    if _model_display_list is not None:
+        glCallList(_model_display_list)
 
     glEnable(GL_TEXTURE_2D)
 
@@ -632,10 +600,20 @@ def display():
         # Check if cache needs update
         current_hash = _compute_scene_hash()
         if current_hash != _cached_ray_hash:
+            if first_draw:
+                # Defer heavy computation - show window first
+                first_draw = False
+                glutPostRedisplay()
+                glutSwapBuffers()
+                return
+            print("Computing debug rays...")
             _cached_ray_paths = _compute_debug_ray_paths()
             _cached_ray_hash = current_hash
-            if first_draw:
-                first_draw = False
+            print("Debug rays ready.")
+
+        if _cached_ray_paths is None:
+            glutSwapBuffers()
+            return
 
         # Draw cached segments
         segments, spots = _cached_ray_paths
@@ -670,9 +648,11 @@ def display():
 def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray], mesh_face_colors: np.ndarray = None, debug_rays: bool = True):
 
     global input_handler, _projectors, _mirrors, _planes, _dome, _models, _mesh_face_colors, first_draw
+    global _model_display_list_built
 
     from models.scene_object import Sphere, Plane, Mesh
 
+    _model_display_list_built = False
     _projectors = global_config.projectors
     # Mirrors are spheres that aren't the dome (not inside)
     _mirrors = [o for o in global_config.objects if isinstance(o, Sphere) and not o.inside]
@@ -698,7 +678,7 @@ def run_visualization(dome_texture: np.ndarray, mirror_textures: list[np.ndarray
     glutInitWindowSize(global_config.sampling['window_size_w'], global_config.sampling['window_size_h'])
     glutCreateWindow(b"3D Dome Projection with PTZ Controls")
     init(dome_texture, mirror_textures)
-    init_model_display_lists()
+    # Display list built lazily on first draw_models() call
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
     glutMouseFunc(input_handler.mouse)

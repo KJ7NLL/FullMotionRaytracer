@@ -168,6 +168,23 @@ def ray_triangle_intersect(origin, direction, v0, v1, v2):
 
 
 @njit(fastmath=True, cache=True)
+def ray_aabb_intersect_inline(ox, oy, oz, inv_dx, inv_dy, inv_dz,
+                               bmin_x, bmin_y, bmin_z, bmax_x, bmax_y, bmax_z):
+    """Ray-AABB intersection test without array allocation."""
+    t1 = (bmin_x - ox) * inv_dx
+    t2 = (bmax_x - ox) * inv_dx
+    t3 = (bmin_y - oy) * inv_dy
+    t4 = (bmax_y - oy) * inv_dy
+    t5 = (bmin_z - oz) * inv_dz
+    t6 = (bmax_z - oz) * inv_dz
+
+    tmin = max(max(min(t1, t2), min(t3, t4)), min(t5, t6))
+    tmax = min(min(max(t1, t2), max(t3, t4)), max(t5, t6))
+
+    return tmax >= tmin and tmax > 0
+
+
+@njit(fastmath=True, cache=True)
 def ray_aabb_intersect(origin, direction, box_min, box_max):
     """Ray-AABB intersection test."""
     inv_dir = np.array([
@@ -196,57 +213,64 @@ def intersect_bvh(origin, direction, bvh_nodes, tri_indices, tri_v0, tri_v1, tri
         return NO_HIT, np.zeros(3, dtype=np.float32), -1
 
     closest_t = best_t
-    closest_normal = np.zeros(3, dtype=np.float32)
+    closest_normal_x = np.float32(0.0)
+    closest_normal_y = np.float32(0.0)
+    closest_normal_z = np.float32(0.0)
     closest_idx = -1
 
-    # Stack-based traversal
-    stack = np.zeros(64, dtype=np.int32)
-    stack_ptr = 0
-    stack[stack_ptr] = 0  # root node
-    stack_ptr += 1
+    # Precompute inverse direction
+    ox, oy, oz = origin[0], origin[1], origin[2]
+    dx, dy, dz = direction[0], direction[1], direction[2]
+    inv_dx = np.float32(1.0) / (dx + np.float32(1e-10))
+    inv_dy = np.float32(1.0) / (dy + np.float32(1e-10))
+    inv_dz = np.float32(1.0) / (dz + np.float32(1e-10))
+
+    # Stack-based traversal (fixed-size stack)
+    stack = np.empty(64, dtype=np.int32)
+    stack_ptr = 1
+    stack[0] = 0
 
     while stack_ptr > 0:
         stack_ptr -= 1
         node_idx = stack[stack_ptr]
 
-        if node_idx < 0 or node_idx >= len(bvh_nodes):
-            continue
-
         node = bvh_nodes[node_idx]
-        box_min = np.array([node[0], node[1], node[2]], dtype=np.float32)
-        box_max = np.array([node[3], node[4], node[5]], dtype=np.float32)
 
-        if not ray_aabb_intersect(origin, direction, box_min, box_max):
+        # AABB test without array allocation
+        if not ray_aabb_intersect_inline(
+            ox, oy, oz, inv_dx, inv_dy, inv_dz,
+            node[0], node[1], node[2], node[3], node[4], node[5]
+        ):
             continue
 
-        child1 = int(node[6])
-        child2 = int(node[7])
+        child1 = np.int32(node[6])
+        child2 = np.int32(node[7])
 
         # Leaf node (positive indices = triangle range)
-        if child1 >= 0 and child2 >= 0:
-            start = child1
-            end = child2
-            for i in range(start, end):
+        if child1 >= 0:
+            for i in range(child1, child2):
                 tri_idx = tri_indices[i]
                 t = ray_triangle_intersect(origin, direction, tri_v0[tri_idx], tri_v1[tri_idx], tri_v2[tri_idx])
                 if t < closest_t:
                     closest_t = t
                     n = tri_normals[tri_idx]
-                    if dot3(direction, n) > 0:
-                        closest_normal = np.array([-n[0], -n[1], -n[2]], dtype=np.float32)
+                    if dx*n[0] + dy*n[1] + dz*n[2] > 0:
+                        closest_normal_x = -n[0]
+                        closest_normal_y = -n[1]
+                        closest_normal_z = -n[2]
                     else:
-                        closest_normal = np.array([n[0], n[1], n[2]], dtype=np.float32)
+                        closest_normal_x = n[0]
+                        closest_normal_y = n[1]
+                        closest_normal_z = n[2]
                     closest_idx = tri_idx
         else:
             # Internal node - push children
-            if child1 < 0 and stack_ptr < 63:
+            if stack_ptr < 62:
                 stack[stack_ptr] = -child1 - 1
-                stack_ptr += 1
-            if child2 < 0 and stack_ptr < 63:
-                stack[stack_ptr] = -child2 - 1
-                stack_ptr += 1
+                stack[stack_ptr + 1] = -child2 - 1
+                stack_ptr += 2
 
-    return closest_t, closest_normal, closest_idx
+    return closest_t, np.array([closest_normal_x, closest_normal_y, closest_normal_z], dtype=np.float32), closest_idx
 
 
 # Hit type constants
@@ -307,26 +331,72 @@ def find_closest_hit(
             hit_type = np.int32(2)  # HIT_PLANE
             hit_index = np.int32(i)
 
-    # Check meshes (hit_type = 3)
-    for i in range(n_meshes):
-        start = mesh_offsets[i]
-        end = mesh_offsets[i + 1] if i + 1 < len(mesh_offsets) else len(mesh_tri_v0)
+    return closest_t, hit_normal, hit_reflectivity, hit_type, hit_index
 
-        for tri_idx in range(start, end):
-            t = ray_triangle_intersect(
-                origin, direction,
-                mesh_tri_v0[tri_idx], mesh_tri_v1[tri_idx], mesh_tri_v2[tri_idx]
-            )
-            if t < closest_t:
-                closest_t = t
-                n = mesh_tri_normals[tri_idx]
-                if dot3(direction, n) > 0:
-                    hit_normal = np.array([-n[0], -n[1], -n[2]], dtype=np.float32)
-                else:
-                    hit_normal = np.array([n[0], n[1], n[2]], dtype=np.float32)
-                hit_reflectivity = mesh_reflectivities[i]
-                hit_type = np.int32(3)  # HIT_MESH
-                hit_index = np.int32(tri_idx)
+
+@njit(fastmath=True, cache=True)
+def find_closest_hit_with_bvh(
+    origin, direction,
+    # Spheres
+    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Planes
+    plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    # Meshes with BVH
+    mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+    mesh_reflectivities, tri_to_mesh,
+    bvh_nodes, bvh_tri_indices, n_meshes
+):
+    """Find closest intersection using BVH for mesh acceleration.
+
+    Returns: (t, normal, reflectivity, hit_type, hit_index)
+    """
+    closest_t = NO_HIT
+    hit_normal = np.zeros(3, dtype=np.float32)
+    hit_reflectivity = np.float32(0.0)
+    hit_type = np.int32(0)
+    hit_index = np.int32(-1)
+
+    # Check spheres
+    for i in range(n_spheres):
+        t, normal = ray_sphere_intersect(
+            origin, direction,
+            sphere_centers[i], sphere_radii[i], sphere_inside[i]
+        )
+        if t < closest_t:
+            closest_t = t
+            hit_normal = normal
+            hit_reflectivity = sphere_reflectivities[i]
+            hit_type = np.int32(1)
+            hit_index = np.int32(i)
+
+    # Check planes
+    for i in range(n_planes):
+        t, normal = ray_plane_intersect(
+            origin, direction,
+            plane_positions[i], plane_normals[i],
+            plane_half_sizes[i, 0], plane_half_sizes[i, 1],
+            plane_u_axes[i], plane_v_axes[i]
+        )
+        if t < closest_t:
+            closest_t = t
+            hit_normal = normal
+            hit_reflectivity = plane_reflectivities[i]
+            hit_type = np.int32(2)
+            hit_index = np.int32(i)
+
+    # Check meshes via BVH
+    if n_meshes > 0 and len(bvh_nodes) > 0:
+        mesh_t, mesh_normal, tri_idx = intersect_bvh(
+            origin, direction, bvh_nodes, bvh_tri_indices,
+            mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals, closest_t
+        )
+        if mesh_t < closest_t:
+            closest_t = mesh_t
+            hit_normal = mesh_normal
+            mesh_idx = tri_to_mesh[tri_idx]
+            hit_reflectivity = mesh_reflectivities[mesh_idx]
+            hit_type = np.int32(3)
+            hit_index = np.int32(tri_idx)
 
     return closest_t, hit_normal, hit_reflectivity, hit_type, hit_index
 
@@ -466,6 +536,136 @@ def trace_rays_kernel(
     return dome_rows, dome_cols, dome_colors, dome_valid, mesh_tri_idx, mesh_tri_colors, mesh_tri_valid
 
 
+@njit(parallel=True, fastmath=True, cache=False)
+def trace_rays_kernel_bvh(
+    proj_pos, central_dir, u_basis, v_basis, tan_half_fov, aspect,
+    image_data, img_w, img_h,
+    u_samples, v_samples,
+    output_h, output_w,
+    max_bounces,
+    # Scene data
+    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+    mesh_reflectivities, tri_to_mesh, bvh_nodes, bvh_tri_indices, n_meshes,
+    n_mesh_tris,
+    # Dome info for output mapping
+    dome_center, dome_radius
+):
+    """Trace rays with BVH-accelerated mesh intersection."""
+    n_rays = u_samples * v_samples
+
+    dome_rows = np.empty(n_rays, dtype=np.int32)
+    dome_cols = np.empty(n_rays, dtype=np.int32)
+    dome_colors = np.empty((n_rays, 3), dtype=np.float32)
+    dome_valid = np.zeros(n_rays, dtype=np.bool_)
+
+    mesh_tri_idx = np.empty(n_rays, dtype=np.int32)
+    mesh_tri_colors = np.empty((n_rays, 3), dtype=np.float32)
+    mesh_tri_valid = np.zeros(n_rays, dtype=np.bool_)
+
+    for idx in prange(n_rays):
+        iu = idx // v_samples
+        iv = idx % v_samples
+
+        su = 2.0 * (iu + 0.5) / u_samples - 1.0
+        sv = 2.0 * (iv + 0.5) / v_samples - 1.0
+
+        dx = su * tan_half_fov * aspect
+        dy = sv * tan_half_fov
+
+        ray_dir = np.array([
+            central_dir[0] + dx*u_basis[0] + dy*v_basis[0],
+            central_dir[1] + dx*u_basis[1] + dy*v_basis[1],
+            central_dir[2] + dx*u_basis[2] + dy*v_basis[2]
+        ], dtype=np.float32)
+        ray_dir = normalize_vec3(ray_dir)
+
+        u_img = int((su + 1.0) * 0.5 * (img_w - 1))
+        v_img = int((1.0 - sv) * 0.5 * (img_h - 1))
+        u_img = max(0, min(u_img, img_w - 1))
+        v_img = max(0, min(v_img, img_h - 1))
+
+        color_r = image_data[v_img, u_img, 0]
+        color_g = image_data[v_img, u_img, 1]
+        color_b = image_data[v_img, u_img, 2]
+
+        if max(color_r, max(color_g, color_b)) < BLACK_PIXEL_THRESHOLD:
+            continue
+
+        ray_origin = proj_pos.copy()
+        ray_intensity = np.float32(1.0)
+
+        for bounce in range(max_bounces):
+            t, hit_normal, refl, hit_type, hit_idx = find_closest_hit_with_bvh(
+                ray_origin, ray_dir,
+                sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+                plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+                mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
+                mesh_reflectivities, tri_to_mesh, bvh_nodes, bvh_tri_indices, n_meshes
+            )
+
+            if t >= NO_HIT - 1.0:
+                break
+
+            hit_pos = np.array([
+                ray_origin[0] + t * ray_dir[0],
+                ray_origin[1] + t * ray_dir[1],
+                ray_origin[2] + t * ray_dir[2]
+            ], dtype=np.float32)
+
+            deposit = (1.0 - refl) * ray_intensity
+
+            if deposit > 0.01:
+                if hit_type == 3 and hit_idx >= 0 and hit_idx < n_mesh_tris:
+                    mesh_tri_idx[idx] = hit_idx
+                    mesh_tri_colors[idx, 0] = color_r * deposit
+                    mesh_tri_colors[idx, 1] = color_g * deposit
+                    mesh_tri_colors[idx, 2] = color_b * deposit
+                    mesh_tri_valid[idx] = True
+
+                if hit_type == 1:
+                    dist_to_dome = np.sqrt(
+                        (hit_pos[0] - dome_center[0])**2 +
+                        (hit_pos[1] - dome_center[1])**2 +
+                        (hit_pos[2] - dome_center[2])**2
+                    )
+                    if abs(dist_to_dome - dome_radius) < 0.1:
+                        r = np.sqrt(hit_pos[0]**2 + hit_pos[1]**2 + hit_pos[2]**2)
+                        if r > EPSILON:
+                            theta = np.arctan2(hit_pos[0], -hit_pos[1])
+                            phi = np.arccos(min(max(hit_pos[2] / r, -1.0), 1.0))
+
+                            u_tex = (theta + np.pi) / (2.0 * np.pi)
+                            v_tex = phi / np.pi
+
+                            col = int(u_tex * output_w)
+                            row = int(v_tex * output_h)
+                            col = max(0, min(col, output_w - 1))
+                            row = max(0, min(row, output_h - 1))
+
+                            dome_rows[idx] = row
+                            dome_cols[idx] = col
+                            dome_colors[idx, 0] = color_r * deposit
+                            dome_colors[idx, 1] = color_g * deposit
+                            dome_colors[idx, 2] = color_b * deposit
+                            dome_valid[idx] = True
+
+            ray_intensity *= refl
+            if ray_intensity < 0.01:
+                break
+
+            ray_dir = reflect3(ray_dir, hit_normal)
+            ray_dir = normalize_vec3(ray_dir)
+            ray_origin = np.array([
+                hit_pos[0] + EPSILON * ray_dir[0],
+                hit_pos[1] + EPSILON * ray_dir[1],
+                hit_pos[2] + EPSILON * ray_dir[2]
+            ], dtype=np.float32)
+
+    return dome_rows, dome_cols, dome_colors, dome_valid, mesh_tri_idx, mesh_tri_colors, mesh_tri_valid
+
+
 def get_ortho_basis(central_dir):
     """Get orthonormal basis vectors perpendicular to central_dir."""
     central_dir = central_dir / np.linalg.norm(central_dir)
@@ -478,6 +678,68 @@ def get_ortho_basis(central_dir):
     v = np.cross(central_dir, u)
     v = v / np.linalg.norm(v)
     return u.astype(np.float32), v.astype(np.float32)
+
+
+def build_global_bvh(tri_v0, tri_v1, tri_v2):
+    """Build BVH acceleration structure over all triangles.
+
+    Returns (bvh_nodes, bvh_tri_indices) arrays for use in intersect_bvh.
+    """
+    n_tris = len(tri_v0)
+    if n_tris == 0:
+        return np.zeros((0, 8), dtype=np.float32), np.zeros(0, dtype=np.int32)
+
+    # Compute triangle centroids and bounds
+    tri_centers = (tri_v0 + tri_v1 + tri_v2) / 3.0
+    tri_mins = np.minimum(np.minimum(tri_v0, tri_v1), tri_v2)
+    tri_maxs = np.maximum(np.maximum(tri_v0, tri_v1), tri_v2)
+    tri_bounds = np.hstack([tri_mins, tri_maxs])
+
+    indices = np.arange(n_tris, dtype=np.int32)
+    nodes = []
+
+    def build_node(start, end, depth=0):
+        if start >= end:
+            return -1
+
+        node_idx = len(nodes)
+        nodes.append([0.0] * 8)
+
+        node_min = tri_bounds[indices[start:end], :3].min(axis=0)
+        node_max = tri_bounds[indices[start:end], 3:].max(axis=0)
+
+        n_tris_in_node = end - start
+
+        # Leaf node threshold
+        if n_tris_in_node <= 4 or depth > 24:
+            nodes[node_idx] = [
+                node_min[0], node_min[1], node_min[2],
+                node_max[0], node_max[1], node_max[2],
+                float(start), float(end)
+            ]
+            return node_idx
+
+        # Split along longest axis
+        extent = node_max - node_min
+        axis = np.argmax(extent)
+
+        mid = (start + end) // 2
+        order = np.argsort(tri_centers[indices[start:end], axis])
+        indices[start:end] = indices[start:end][order]
+
+        left_idx = build_node(start, mid, depth + 1)
+        right_idx = build_node(mid, end, depth + 1)
+
+        nodes[node_idx] = [
+            node_min[0], node_min[1], node_min[2],
+            node_max[0], node_max[1], node_max[2],
+            float(-left_idx - 1), float(-right_idx - 1)
+        ]
+        return node_idx
+
+    build_node(0, n_tris)
+
+    return np.array(nodes, dtype=np.float32), indices
 
 
 def prepare_scene_data(objects):
@@ -552,6 +814,16 @@ def prepare_scene_data(objects):
     mesh_reflectivities = np.array(mesh_reflectivities, dtype=np.float32) if mesh_reflectivities else np.zeros(0, dtype=np.float32)
     mesh_offsets = np.array(mesh_offsets, dtype=np.int32)
 
+    # Build global BVH and tri_to_mesh mapping
+    n_tris = len(mesh_tri_v0)
+    tri_to_mesh = np.zeros(n_tris, dtype=np.int32)
+    for mesh_idx in range(n_meshes):
+        start = mesh_offsets[mesh_idx]
+        end = mesh_offsets[mesh_idx + 1] if mesh_idx + 1 < len(mesh_offsets) else n_tris
+        tri_to_mesh[start:end] = mesh_idx
+
+    bvh_nodes, bvh_tri_indices = build_global_bvh(mesh_tri_v0, mesh_tri_v1, mesh_tri_v2)
+
     return {
         'sphere_centers': sphere_centers,
         'sphere_radii': sphere_radii,
@@ -572,6 +844,9 @@ def prepare_scene_data(objects):
         'mesh_reflectivities': mesh_reflectivities,
         'mesh_offsets': mesh_offsets,
         'n_meshes': np.int32(n_meshes),
+        'tri_to_mesh': tri_to_mesh,
+        'bvh_nodes': bvh_nodes,
+        'bvh_tri_indices': bvh_tri_indices,
     }
 
 
@@ -609,7 +884,7 @@ def compute_projection():
     mesh_tri_hits = np.zeros(n_tris, dtype=np.int64)
 
     print(f"Scene: {scene['n_spheres']} spheres, {scene['n_planes']} planes, {scene['n_meshes']} meshes")
-    print(f"Triangles: {n_tris}")
+    print(f"Triangles: {n_tris}, BVH nodes: {len(scene['bvh_nodes'])}")
 
     # Debug mesh positions
     meshes = [o for o in objects if isinstance(o, Mesh)]
@@ -644,7 +919,7 @@ def compute_projection():
 
         image_data = proj.image_data[:, :, :3].astype(np.float32)
 
-        result = trace_rays_kernel(
+        result = trace_rays_kernel_bvh(
             proj_pos, central_dir, u_basis, v_basis,
             tan_half_fov, np.float32(proj.image_aspect),
             image_data, proj.image_width, proj.image_height,
@@ -654,7 +929,7 @@ def compute_projection():
             scene['sphere_centers'], scene['sphere_radii'], scene['sphere_reflectivities'], scene['sphere_inside'], scene['n_spheres'],
             scene['plane_positions'], scene['plane_normals'], scene['plane_half_sizes'], scene['plane_u_axes'], scene['plane_v_axes'], scene['plane_reflectivities'], scene['n_planes'],
             scene['mesh_tri_v0'], scene['mesh_tri_v1'], scene['mesh_tri_v2'], scene['mesh_tri_normals'],
-            scene['mesh_reflectivities'], scene['mesh_offsets'], scene['n_meshes'],
+            scene['mesh_reflectivities'], scene['tri_to_mesh'], scene['bvh_nodes'], scene['bvh_tri_indices'], scene['n_meshes'],
             np.int32(n_tris),
             dome_center, dome_radius
         )

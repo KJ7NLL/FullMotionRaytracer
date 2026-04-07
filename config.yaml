@@ -99,6 +99,19 @@ objects:
   - 0.0
   - 180.0
   reflectivity: 0.0
+- type: mesh
+  name: cockpit
+  path: /home/zeke/Documents/f-22 liveries/cockpit/cockpit.obj
+  position:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale: 1.0
+  rotation:
+  - 0.0
+  - -90
+  - 180
+  reflectivity: 0.0
 projectors:
 - name: projector_1
   position:
@@ -137,9 +150,9 @@ projectors:
   - -0.8211257927950288
   - 0.5707472579055771
 viewer_position:
+- -0.5
 - 0.0
-- 0.0
-- 0.0
+- 0.6
 sampling:
   projector_rays_u_samples: 2048
   projector_rays_v_samples: 2048
@@ -173,6 +186,6 @@ warp_generation:
   projector_height: 1080
   camera_fov_horizontal_deg: 120
   camera_aspect: 1.777777777777778
-  camera_pitch_deg: 20
+  camera_pitch_deg: 0
   dome_overlap_resolution: 2048
   output_dir: warp_maps
