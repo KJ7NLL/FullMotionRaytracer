@@ -52,6 +52,16 @@ def reflect3(incident, normal):
 
 
 @njit(fastmath=True, cache=True)
+def mat3_vec3_mult(m, v):
+    """Multiply 3x3 matrix by 3-vector."""
+    return np.array([
+        m[0, 0]*v[0] + m[0, 1]*v[1] + m[0, 2]*v[2],
+        m[1, 0]*v[0] + m[1, 1]*v[1] + m[1, 2]*v[2],
+        m[2, 0]*v[0] + m[2, 1]*v[1] + m[2, 2]*v[2]
+    ], dtype=np.float32)
+
+
+@njit(fastmath=True, cache=True)
 def ray_sphere_intersect(origin, direction, center, radius, inside):
     """
     Ray-sphere intersection.
@@ -99,6 +109,108 @@ def ray_sphere_intersect(origin, direction, center, radius, inside):
         normal = normalize_vec3(hit_pos - center)
 
     # Front face check for outside spheres
+    if not inside and dot3(direction, normal) >= 0:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    return np.float32(t), normal
+
+
+@njit(fastmath=True, cache=True)
+def ray_ellipsoid_intersect(origin, direction, center, radii, to_local_rot, to_global_rot, inside):
+    """
+    Ray-ellipsoid intersection with rotation support.
+
+    The ellipsoid is defined by radii (rx, ry, rz) in local coordinates.
+    Rotation matrices transform between world and local space.
+
+    Algorithm:
+        1. Transform ray to local space (centered at origin)
+        2. Scale to unit sphere space (divide by radii)
+        3. Intersect with unit sphere
+        4. Transform hit point and normal back to world space
+
+    Args:
+        origin: Ray origin in world space
+        direction: Ray direction in world space
+        center: Ellipsoid center in world space
+        radii: (rx, ry, rz) ellipsoid radii
+        to_local_rot: 3x3 rotation matrix (world to local)
+        to_global_rot: 3x3 rotation matrix (local to world)
+        inside: If True, return inside intersection (for domes)
+
+    Returns (t, normal) or (NO_HIT, zeros)
+    """
+    # Transform ray to local space centered at ellipsoid
+    oc_world = origin - center
+    oc_local = mat3_vec3_mult(to_local_rot, oc_world)
+    dir_local = mat3_vec3_mult(to_local_rot, direction)
+
+    # Scale to unit sphere space (divide positions by radii)
+    inv_radii = np.array([
+        np.float32(1.0) / radii[0],
+        np.float32(1.0) / radii[1],
+        np.float32(1.0) / radii[2]
+    ], dtype=np.float32)
+
+    oc_scaled = np.array([
+        oc_local[0] * inv_radii[0],
+        oc_local[1] * inv_radii[1],
+        oc_local[2] * inv_radii[2]
+    ], dtype=np.float32)
+
+    dir_scaled = np.array([
+        dir_local[0] * inv_radii[0],
+        dir_local[1] * inv_radii[1],
+        dir_local[2] * inv_radii[2]
+    ], dtype=np.float32)
+
+    # Ray-unit-sphere intersection in scaled space
+    a = dot3(dir_scaled, dir_scaled)
+    b = np.float32(2.0) * dot3(oc_scaled, dir_scaled)
+    c = dot3(oc_scaled, oc_scaled) - np.float32(1.0)
+    discriminant = b*b - np.float32(4.0)*a*c
+
+    if discriminant < 0:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    sqrt_disc = np.sqrt(discriminant)
+    inv_2a = np.float32(1.0) / (np.float32(2.0) * a + np.float32(1e-10))
+    t1 = (-b - sqrt_disc) * inv_2a
+    t2 = (-b + sqrt_disc) * inv_2a
+
+    if inside:
+        t = t2 if t2 > EPSILON else t1
+    else:
+        t = t1 if t1 > EPSILON else t2
+
+    if t < EPSILON:
+        return NO_HIT, np.zeros(3, dtype=np.float32)
+
+    # Hit point in world space
+    hit_pos = np.array([
+        origin[0] + t * direction[0],
+        origin[1] + t * direction[1],
+        origin[2] + t * direction[2]
+    ], dtype=np.float32)
+
+    # Compute normal: gradient of ellipsoid equation (x²/rx² + y²/ry² + z²/rz² = 1)
+    # Gradient in local space: (2x/rx², 2y/ry², 2z/rz²)
+    hit_local = mat3_vec3_mult(to_local_rot, hit_pos - center)
+    normal_local = np.array([
+        hit_local[0] * inv_radii[0] * inv_radii[0],
+        hit_local[1] * inv_radii[1] * inv_radii[1],
+        hit_local[2] * inv_radii[2] * inv_radii[2]
+    ], dtype=np.float32)
+
+    # Transform normal to world space and normalize
+    normal_world = mat3_vec3_mult(to_global_rot, normal_local)
+
+    if inside:
+        normal = normalize_vec3(-normal_world)
+    else:
+        normal = normalize_vec3(normal_world)
+
+    # Front face check for outside ellipsoids
     if not inside and dot3(direction, normal) >= 0:
         return NO_HIT, np.zeros(3, dtype=np.float32)
 
@@ -283,8 +395,9 @@ HIT_MESH = np.int32(3)
 @njit(fastmath=True, cache=False)
 def find_closest_hit(
     origin, direction,
-    # Spheres: (center, radius, reflectivity, inside)
-    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Spheres/Ellipsoids: (center, radii, rotations, reflectivity, inside)
+    sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+    sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
     # Planes: (pos, normal, half_size, u_axis, v_axis, reflectivity)
     plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
     # Meshes: flat triangle arrays
@@ -303,12 +416,20 @@ def find_closest_hit(
     hit_type = np.int32(0)  # HIT_NONE
     hit_index = np.int32(-1)
 
-    # Check spheres (hit_type = 1)
+    # Check spheres/ellipsoids (hit_type = 1)
     for i in range(n_spheres):
-        t, normal = ray_sphere_intersect(
-            origin, direction,
-            sphere_centers[i], sphere_radii[i], sphere_inside[i]
-        )
+        if sphere_is_ellipsoid[i]:
+            t, normal = ray_ellipsoid_intersect(
+                origin, direction,
+                sphere_centers[i], sphere_all_radii[i],
+                sphere_to_local[i], sphere_to_global[i],
+                sphere_inside[i]
+            )
+        else:
+            t, normal = ray_sphere_intersect(
+                origin, direction,
+                sphere_centers[i], sphere_radii[i], sphere_inside[i]
+            )
         if t < closest_t:
             closest_t = t
             hit_normal = normal
@@ -337,8 +458,9 @@ def find_closest_hit(
 @njit(fastmath=True, cache=True)
 def find_closest_hit_with_bvh(
     origin, direction,
-    # Spheres
-    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Spheres/Ellipsoids
+    sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+    sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
     # Planes
     plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
     # Meshes with BVH
@@ -356,12 +478,20 @@ def find_closest_hit_with_bvh(
     hit_type = np.int32(0)
     hit_index = np.int32(-1)
 
-    # Check spheres
+    # Check spheres/ellipsoids
     for i in range(n_spheres):
-        t, normal = ray_sphere_intersect(
-            origin, direction,
-            sphere_centers[i], sphere_radii[i], sphere_inside[i]
-        )
+        if sphere_is_ellipsoid[i]:
+            t, normal = ray_ellipsoid_intersect(
+                origin, direction,
+                sphere_centers[i], sphere_all_radii[i],
+                sphere_to_local[i], sphere_to_global[i],
+                sphere_inside[i]
+            )
+        else:
+            t, normal = ray_sphere_intersect(
+                origin, direction,
+                sphere_centers[i], sphere_radii[i], sphere_inside[i]
+            )
         if t < closest_t:
             closest_t = t
             hit_normal = normal
@@ -408,9 +538,12 @@ def trace_rays_kernel(
     u_samples, v_samples,
     output_h, output_w,
     max_bounces,
-    # Scene data
-    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Scene data (spheres/ellipsoids)
+    sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+    sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
+    # Planes
     plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    # Meshes
     mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
     mesh_reflectivities, mesh_offsets, n_meshes,
     n_mesh_tris,
@@ -467,7 +600,8 @@ def trace_rays_kernel(
         for bounce in range(max_bounces):
             t, hit_normal, refl, hit_type, hit_idx = find_closest_hit(
                 ray_origin, ray_dir,
-                sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+                sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+                sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
                 plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
                 mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
                 mesh_reflectivities, mesh_offsets, n_meshes
@@ -543,9 +677,12 @@ def trace_rays_kernel_bvh(
     u_samples, v_samples,
     output_h, output_w,
     max_bounces,
-    # Scene data
-    sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+    # Scene data (spheres/ellipsoids)
+    sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+    sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
+    # Planes
     plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
+    # Meshes with BVH
     mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
     mesh_reflectivities, tri_to_mesh, bvh_nodes, bvh_tri_indices, n_meshes,
     n_mesh_tris,
@@ -599,7 +736,8 @@ def trace_rays_kernel_bvh(
         for bounce in range(max_bounces):
             t, hit_normal, refl, hit_type, hit_idx = find_closest_hit_with_bvh(
                 ray_origin, ray_dir,
-                sphere_centers, sphere_radii, sphere_reflectivities, sphere_inside, n_spheres,
+                sphere_centers, sphere_radii, sphere_all_radii, sphere_to_local, sphere_to_global,
+                sphere_reflectivities, sphere_inside, sphere_is_ellipsoid, n_spheres,
                 plane_positions, plane_normals, plane_half_sizes, plane_u_axes, plane_v_axes, plane_reflectivities, n_planes,
                 mesh_tri_v0, mesh_tri_v1, mesh_tri_v2, mesh_tri_normals,
                 mesh_reflectivities, tri_to_mesh, bvh_nodes, bvh_tri_indices, n_meshes
@@ -748,18 +886,26 @@ def prepare_scene_data(objects):
     planes = [o for o in objects if isinstance(o, Plane)]
     meshes = [o for o in objects if isinstance(o, Mesh)]
 
-    # Spheres
+    # Spheres/Ellipsoids
     n_spheres = len(spheres)
     if n_spheres > 0:
         sphere_centers = np.array([s.position for s in spheres], dtype=np.float32)
         sphere_radii = np.array([s.radius for s in spheres], dtype=np.float32)
+        sphere_all_radii = np.array([s.radii for s in spheres], dtype=np.float32)
+        sphere_to_local = np.array([s.to_local_rot for s in spheres], dtype=np.float32)
+        sphere_to_global = np.array([s.to_global_rot for s in spheres], dtype=np.float32)
         sphere_reflectivities = np.array([s.reflectivity for s in spheres], dtype=np.float32)
         sphere_inside = np.array([s.inside for s in spheres], dtype=np.bool_)
+        sphere_is_ellipsoid = np.array([s.is_ellipsoid() for s in spheres], dtype=np.bool_)
     else:
         sphere_centers = np.zeros((0, 3), dtype=np.float32)
         sphere_radii = np.zeros(0, dtype=np.float32)
+        sphere_all_radii = np.zeros((0, 3), dtype=np.float32)
+        sphere_to_local = np.zeros((0, 3, 3), dtype=np.float32)
+        sphere_to_global = np.zeros((0, 3, 3), dtype=np.float32)
         sphere_reflectivities = np.zeros(0, dtype=np.float32)
         sphere_inside = np.zeros(0, dtype=np.bool_)
+        sphere_is_ellipsoid = np.zeros(0, dtype=np.bool_)
 
     # Planes
     n_planes = len(planes)
@@ -827,8 +973,12 @@ def prepare_scene_data(objects):
     return {
         'sphere_centers': sphere_centers,
         'sphere_radii': sphere_radii,
+        'sphere_all_radii': sphere_all_radii,
+        'sphere_to_local': sphere_to_local,
+        'sphere_to_global': sphere_to_global,
         'sphere_reflectivities': sphere_reflectivities,
         'sphere_inside': sphere_inside,
+        'sphere_is_ellipsoid': sphere_is_ellipsoid,
         'n_spheres': np.int32(n_spheres),
         'plane_positions': plane_positions,
         'plane_normals': plane_normals,
@@ -926,7 +1076,9 @@ def compute_projection():
             u_samples, v_samples,
             output_h, output_w,
             max_bounces,
-            scene['sphere_centers'], scene['sphere_radii'], scene['sphere_reflectivities'], scene['sphere_inside'], scene['n_spheres'],
+            scene['sphere_centers'], scene['sphere_radii'], scene['sphere_all_radii'],
+            scene['sphere_to_local'], scene['sphere_to_global'],
+            scene['sphere_reflectivities'], scene['sphere_inside'], scene['sphere_is_ellipsoid'], scene['n_spheres'],
             scene['plane_positions'], scene['plane_normals'], scene['plane_half_sizes'], scene['plane_u_axes'], scene['plane_v_axes'], scene['plane_reflectivities'], scene['n_planes'],
             scene['mesh_tri_v0'], scene['mesh_tri_v1'], scene['mesh_tri_v2'], scene['mesh_tri_normals'],
             scene['mesh_reflectivities'], scene['tri_to_mesh'], scene['bvh_nodes'], scene['bvh_tri_indices'], scene['n_meshes'],

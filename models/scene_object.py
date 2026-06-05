@@ -39,20 +39,46 @@ class SceneObject:
 @dataclass
 class Sphere(SceneObject):
     """
-    Spherical object.
+    Spherical or ellipsoidal object.
 
     Attributes:
-        radius: Sphere radius
+        radius: Sphere radius (used if radii not specified)
+        radii: Ellipsoid radii [rx, ry, rz] in local coordinates
+        rotation: Euler angles [roll, pitch, yaw] in degrees
         inside: If True, rays hit from inside (like a dome)
         center: Alias for position (compatibility)
     """
     radius: float = 1.0
+    radii: Optional[Tuple[float, float, float]] = None
+    rotation: np.ndarray = field(default_factory=lambda: np.zeros(3))
     inside: bool = False
 
     def __post_init__(self):
         super().__post_init__()
-        # Identity rotation for visualization compatibility
-        self.to_global_rot = np.eye(3, dtype=np.float64)
+        self.rotation = np.asarray(self.rotation, dtype=np.float64)
+
+        # If radii not specified, use uniform radius
+        if self.radii is None:
+            self.radii = (self.radius, self.radius, self.radius)
+        self.radii = np.asarray(self.radii, dtype=np.float64)
+
+        # Compute rotation matrix (local-to-world)
+        self._compute_rotation_matrix()
+
+    def _compute_rotation_matrix(self):
+        """Compute rotation matrices from Euler angles (ZXY order)."""
+        roll, pitch, yaw = self.rotation
+        cr, sr = np.cos(np.radians(roll)), np.sin(np.radians(roll))
+        cp, sp = np.cos(np.radians(pitch)), np.sin(np.radians(pitch))
+        cy, sy = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+
+        # ZXY rotation order: roll(Z) * pitch(X) * yaw(Y)
+        Rz = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]], dtype=np.float64)
+        Rx = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]], dtype=np.float64)
+        Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=np.float64)
+
+        self.to_global_rot = Rz @ Rx @ Ry
+        self.to_local_rot = self.to_global_rot.T  # Inverse = transpose for orthogonal
 
     @property
     def center(self) -> np.ndarray:
@@ -60,6 +86,11 @@ class Sphere(SceneObject):
 
     def get_center(self) -> np.ndarray:
         return self.position
+
+    def is_ellipsoid(self) -> bool:
+        """Check if this sphere has non-uniform radii."""
+        r = self.radii
+        return not (np.abs(r[0] - r[1]) < 1e-9 and np.abs(r[1] - r[2]) < 1e-9)
 
 
 @dataclass

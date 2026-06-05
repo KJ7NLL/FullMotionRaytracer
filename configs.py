@@ -122,10 +122,22 @@ class Config:
             obj_type = obj_cfg.get('type', '').lower()
 
             if obj_type == 'sphere':
+                # Parse radii: can be single value or [rx, ry, rz]
+                radii_cfg = obj_cfg.get('radii', None)
+                if radii_cfg is not None:
+                    if isinstance(radii_cfg, (int, float)):
+                        radii = (float(radii_cfg), float(radii_cfg), float(radii_cfg))
+                    else:
+                        radii = tuple(float(r) for r in radii_cfg)
+                else:
+                    radii = None  # Will default to uniform radius
+
                 obj = Sphere(
                     name=obj_cfg.get('name', ''),
                     position=np.array(obj_cfg.get('position', [0, 0, 0])),
                     radius=float(obj_cfg.get('radius', 1.0)),
+                    radii=radii,
+                    rotation=np.array(obj_cfg.get('rotation', [0, 0, 0])),
                     reflectivity=float(obj_cfg.get('reflectivity', 0.5)),
                     inside=bool(obj_cfg.get('inside', False))
                 )

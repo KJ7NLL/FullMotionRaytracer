@@ -86,32 +86,32 @@ objects:
   - -5.754711783903556e-17
   - 0.9398157555158289
   - -0.34168164376245314
-- type: mesh
-  name: motion_rig
-  path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
-  position:
-  - 0.0
-  - 0.0
-  - 4.1
-  scale: 1.0
-  rotation:
-  - 0.0
-  - 0.0
-  - 180.0
-  reflectivity: 0.0
-- type: mesh
-  name: cockpit
-  path: /home/zeke/Documents/f-22 liveries/cockpit/cockpit.obj
-  position:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale: 1.0
-  rotation:
-  - 0.0
-  - -90
-  - 180
-  reflectivity: 0.0
+# - type: mesh
+#   name: motion_rig
+#   path: /home/zeke/Documents/f-22 liveries/cockpit/motionrig.obj
+#   position:
+#   - 0.0
+#   - 0.0
+#   - 4.1
+#   scale: 1.0
+#   rotation:
+#   - 0.0
+#   - 0.0
+#   - 180.0
+#   reflectivity: 0.0
+# - type: mesh
+#   name: cockpit
+#   path: /home/zeke/Documents/f-22 liveries/cockpit/cockpit.obj
+#   position:
+#   - 0.0
+#   - 0.0
+#   - 0.0
+#   scale: 1.0
+#   rotation:
+#   - 0.0
+#   - -90
+#   - 180
+#   reflectivity: 0.0
 projectors:
 - name: projector_1
   position:
@@ -185,7 +185,7 @@ warp_generation:
   projector_width: 1920
   projector_height: 1080
   camera_fov_horizontal_deg: 120
-  camera_aspect: 1.777777777777778
-  camera_pitch_deg: 0
+  camera_aspect: 1
+  camera_pitch_deg: 30
   dome_overlap_resolution: 2048
   output_dir: warp_maps
